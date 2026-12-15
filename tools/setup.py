@@ -1,0 +1,92 @@
+import os
+import pathlib
+import subprocess
+import wave
+import struct
+import math
+
+main_path = pathlib.Path("lib/main.dart")
+backup = pathlib.Path("/tmp/my_main.dart")
+if main_path.exists():
+    backup.write_text(main_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+subprocess.run(["flutter", "create", "--project-name", "timekeeper", "--platforms=android", "."], check=True)
+
+if backup.exists():
+    main_path.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
+
+subprocess.run(["flutter", "pub", "add", "flutter_tts", "alarm", "permission_handler", "speech_to_text", "shared_preferences"], check=True)
+
+m = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+s = m.read_text(encoding="utf-8")
+s = s.replace('android:label="timekeeper"', 'android:label="时间管家"')
+
+if "RECORD_AUDIO" not in s:
+    perms = [
+        '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>',
+        '<uses-permission android:name="android.permission.VIBRATE"/>',
+        '<uses-permission android:name="android.permission.WAKE_LOCK"/>',
+        '<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>',
+        '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>',
+        '<uses-permission android:name="android.permission.USE_EXACT_ALARM"/>',
+        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>',
+        '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>',
+        '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>',
+        '<uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+        '<uses-permission android:name="android.permission.INTERNET"/>',
+        '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>',
+        '<queries>',
+        '<intent><action android:name="android.speech.RecognitionService"/></intent>',
+        '<intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>',
+        '</queries>'
+    ]
+    s = s.replace("<application", "\n".join(perms) + "\n<application", 1)
+
+if "showWhenLocked" not in s:
+    s = s.replace(
+        'android:name=".MainActivity"',
+        'android:name=".MainActivity"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"',
+        1
+    )
+
+m.write_text(s, encoding="utf-8")
+
+g = pathlib.Path("android/app/build.gradle.kts")
+gs = g.read_text(encoding="utf-8")
+if "desugaring" not in gs:
+    gs = gs.replace(
+        "compileOptions {",
+        "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+        1
+    )
+    gs += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+    g.write_text(gs, encoding="utf-8")
+
+os.makedirs("assets", exist_ok=True)
+with wave.open("assets/alarm.wav", "w") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(44100)
+    frames = []
+    for i in range(44100):
+        t = i / 44100.0
+        freq = 660 if t < 0.5 else 880
+        val = int(12000 * math.sin(2 * math.pi * freq * t))
+        frames.append(struct.pack("<h", val))
+    w.writeframes(b"".join(frames))
+
+p = pathlib.Path("pubspec.yaml")
+ps = p.read_text(encoding="utf-8")
+if "assets/alarm.wav" not in ps:
+    if "uses-material-design: true" in ps:
+        ps = ps.replace(
+            "uses-material-design: true",
+            "uses-material-design: true\n  assets:\n    - assets/alarm.wav",
+            1
+        )
+    else:
+        ps += "\nflutter:\n  assets:\n    - assets/alarm.wav\n"
+    p.write_text(ps, encoding="utf-8")
+
+print("Setup done!")
