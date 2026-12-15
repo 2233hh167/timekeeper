@@ -1,42 +1,66 @@
-name: Build Flutter APK
-
+name: Build APK
 on:
-  push:
-    branches: [ "main" ]
+  push: {branches: [main]}
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
     - uses: actions/checkout@v4
-
-    - name: Set up Java
-      uses: actions/setup-java@v4
-      with:
-        distribution: 'zulu'
-        java-version: '17'
-
-    - name: Set up Flutter
-      uses: subosito/flutter-action@v2
-      with:
-        channel: 'stable'
-
-    - name: Generate project files and keep my code
+    - uses: actions/setup-java@v4
+      with: {distribution: zulu, java-version: '17'}
+    - uses: subosito/flutter-action@v2
+      with: {channel: stable}
+    - name: Prepare
       run: |
-        cp lib/main.dart /tmp/my_main.dart
+        cp lib/main.dart /tmp/main.dart
         flutter create --project-name timekeeper --platforms=android .
-        cp /tmp/my_main.dart lib/main.dart
-
-    - name: Install dependencies
-      run: flutter pub get
-
-    - name: Build APK
-      run: flutter build apk --release
-
-    - name: Upload APK
-      uses: actions/upload-artifact@v4
-      with:
-        name: app-release
-        path: build/app/outputs/flutter-apk/app-release.apk
+        cp /tmp/main.dart lib/main.dart
+        flutter pub add flutter_tts alarm permission_handler speech_to_text
+        python3 - <<'PY'
+import pathlib,wave,struct,math,os
+m=pathlib.Path("android/app/src/main/AndroidManifest.xml")
+s=m.read_text(encoding="utf-8")
+if "RECORD_AUDIO" not in s:
+    p='\n'.join([
+    '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>',
+    '<uses-permission android:name="android.permission.VIBRATE"/>',
+    '<uses-permission android:name="android.permission.WAKE_LOCK"/>',
+    '<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>',
+    '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>',
+    '<uses-permission android:name="android.permission.USE_EXACT_ALARM"/>',
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>',
+    '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>',
+    '<uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+    '<uses-permission android:name="android.permission.INTERNET"/>',
+    '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>',
+    '<queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>'
+    ])
+    s=s.replace("<application",p+"\n<application",1)
+if "showWhenLocked" not in s:
+    s=s.replace('android:name=".MainActivity"','android:name=".MainActivity"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"',1)
+m.write_text(s,encoding="utf-8")
+g=pathlib.Path("android/app/build.gradle.kts")
+    gs=g.read_text(encoding="utf-8")
+    if "desugaring" not in gs:
+        gs=gs.replace("compileOptions {","compileOptions {\n        isCoreLibraryDesugaringEnabled = true",1)
+        gs+='\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+        g.write_text(gs,encoding="utf-8")
+    os.makedirs("assets",exist_ok=True)
+    with wave.open("assets/alarm.wav","w") as w:
+        w.setnchannels(1);w.setsampwidth(2);w.setframerate(44100)
+        w.writeframes(b"".join(struct.pack("<h",int(12000*math.sin(2*math.pi*(660 if i/44100<0.5 else 880)*(i/44100)))) for i in range(44100)))
+    pth=pathlib.Path("pubspec.yaml")
+    ps=pth.read_text(encoding="utf-8")
+    if "assets/alarm.wav" not in ps:
+        ps=ps.replace("uses-material-design: true","uses-material-design: true\n  assets:\n    - assets/alarm.wav",1)
+        pth.write_text(ps,encoding="utf-8")
+    PY
+- run: flutter pub get
+- run: flutter build apk --release
+- uses: actions/upload-artifact@v4
+  with:
+    name: app-release
+    path: build/app/outputs/flutter-apk/app-release.apk
