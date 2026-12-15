@@ -15,7 +15,7 @@ subprocess.run(["flutter", "create", "--project-name", "timekeeper", "--platform
 if backup.exists():
     main_path.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
 
-subprocess.run(["flutter", "pub", "add", "flutter_tts", "alarm", "permission_handler", "speech_to_text", "shared_preferences"], check=True)
+subprocess.run(["flutter", "pub", "add", "flutter_tts", "alarm", "permission_handler:^11.3.1", "speech_to_text", "shared_preferences"], check=True)
 
 m = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 s = m.read_text(encoding="utf-8")
