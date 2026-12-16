@@ -113,27 +113,41 @@ if props_path.exists():
     props_path.write_text(ps, encoding="utf-8")
 
 print("Android toolchain versions upgraded.")
-init_dir = pathlib.Path.home() / ".gradle" / "init.d"
-init_dir.mkdir(parents=True, exist_ok=True)
-mirror_urls = [
-    "https://maven.aliyun.com/repository/google",
-    "https://maven.aliyun.com/repository/public",
-    "https://maven.aliyun.com/repository/gradle-plugin"
-]
-script = "allprojects {\n    buildscript {\n        repositories {\n"
-for u in mirror_urls:
-    script += f"            maven {{ url = '{u}' }}\n"
-script += "            google()\n            mavenCentral()\n        }\n    }\n"
-script += "    repositories {\n"
-for u in mirror_urls:
-    script += f"        maven {{ url = '{u}' }}\n"
-script += "        google()\n        mavenCentral()\n    }\n}\n"
-(init_dir / "mirror.gradle").write_text(script, encoding="utf-8")
+# 直接将阿里云镜像写入 settings.gradle.kts，并清空旧仓库，避免冲突
+settings_path = pathlib.Path("android/settings.gradle.kts")
+if settings_path.exists():
+    content = settings_path.read_text(encoding="utf-8")
+    # 在 pluginManagement 的 repositories 块里添加镜像
+    mirror_block = """
+        maven { url = uri("https://maven.aliyun.com/repository/google") }
+        maven { url = uri("https://maven.aliyun.com/repository/public") }
+        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+    """
+    if "maven.aliyun.com" not in content:
+        content = content.replace("repositories {", "repositories {" + mirror_block, 1)
 
-if props_path.exists():
-    ps = props_path.read_text(encoding="utf-8")
-    if "connectionTimeout" not in ps:
-        ps += "\norg.gradle.internal.http.connectionTimeout=60000\norg.gradle.internal.http.socketTimeout=60000\n"
-        props_path.write_text(ps, encoding="utf-8")
-
-print("Gradle mirror script created.")
+    # 清空 dependencyResolutionManagement 下的旧仓库，并设为 PREFER_PROJECT 模式
+    dep_block = """
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
+    repositories {
+        repositories.clear()
+        maven { url = uri("https://maven.aliyun.com/repository/google") }
+        maven { url = uri("https://maven.aliyun.com/repository/public") }
+        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+    }
+}
+"""
+    if "dependencyResolutionManagement" not in content:
+        content += "\n" + dep_block
+    else:
+        # 如果已存在，就替换 repositoriesMode 和 repositories 部分
+        import re
+        content = re.sub(
+            r'dependencyResolutionManagement\s*\{[^}]*repositoriesMode\.set\([^)]+\)[^}]*repositories\s*\{[^}]*\}',
+            dep_block,
+            content,
+            flags=re.DOTALL
+        )
+    settings_path.write_text(content, encoding="utf-8")
+    print("settings.gradle.kts updated with mirrors and PREFER_PROJECT mode.")
