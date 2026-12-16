@@ -90,3 +90,26 @@ if "assets/alarm.wav" not in ps:
     p.write_text(ps, encoding="utf-8")
 
 print("Setup done!")
+import pathlib
+
+settings_path = pathlib.Path("android/settings.gradle.kts")
+if settings_path.exists():
+    content = settings_path.read_text(encoding="utf-8")
+    content = content.replace('id("com.android.application") version "8.7.0"', 'id("com.android.application") version "9.1.1"')
+    content = content.replace('id("org.jetbrains.kotlin.android") version "2.0.20"', 'id("org.jetbrains.kotlin.android") version "2.4.10"')
+    settings_path.write_text(content, encoding="utf-8")
+
+wrapper_path = pathlib.Path("android/gradle/wrapper/gradle-wrapper.properties")
+if wrapper_path.exists():
+    content = wrapper_path.read_text(encoding="utf-8")
+    content = content.replace("gradle-8.10.2-bin.zip", "gradle-9.3.1-bin.zip")
+    wrapper_path.write_text(content, encoding="utf-8")
+
+props_path = pathlib.Path("android/gradle.properties")
+if props_path.exists():
+    ps = props_path.read_text(encoding="utf-8")
+    if "android.builtInKotlin=false" not in ps:
+        ps += "\nandroid.builtInKotlin=false\n"
+    props_path.write_text(ps, encoding="utf-8")
+
+print("Android toolchain versions upgraded.")
