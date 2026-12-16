@@ -113,3 +113,27 @@ if props_path.exists():
     props_path.write_text(ps, encoding="utf-8")
 
 print("Android toolchain versions upgraded.")
+init_dir = pathlib.Path.home() / ".gradle" / "init.d"
+init_dir.mkdir(parents=True, exist_ok=True)
+mirror_urls = [
+    "https://maven.aliyun.com/repository/google",
+    "https://maven.aliyun.com/repository/public",
+    "https://maven.aliyun.com/repository/gradle-plugin"
+]
+script = "allprojects {\n    buildscript {\n        repositories {\n"
+for u in mirror_urls:
+    script += f"            maven {{ url = '{u}' }}\n"
+script += "            google()\n            mavenCentral()\n        }\n    }\n"
+script += "    repositories {\n"
+for u in mirror_urls:
+    script += f"        maven {{ url = '{u}' }}\n"
+script += "        google()\n        mavenCentral()\n    }\n}\n"
+(init_dir / "mirror.gradle").write_text(script, encoding="utf-8")
+
+if props_path.exists():
+    ps = props_path.read_text(encoding="utf-8")
+    if "connectionTimeout" not in ps:
+        ps += "\norg.gradle.internal.http.connectionTimeout=60000\norg.gradle.internal.http.socketTimeout=60000\n"
+        props_path.write_text(ps, encoding="utf-8")
+
+print("Gradle mirror script created.")
