@@ -150,9 +150,21 @@ dependencyResolutionManagement {
         )
     settings_path.write_text(content, encoding="utf-8")
     print("settings.gradle.kts updated with mirrors and PREFER_PROJECT mode.")
-root_gradle = pathlib.Path("android/build.gradle.kts")
-if root_gradle.exists():
-    content = root_gradle.read_text(encoding="utf-8")
+import re
+for gradle_file in pathlib.Path("android").rglob("build.gradle"):
+    txt = gradle_file.read_text(encoding="utf-8")
+    if "namespace" not in txt and "com.android.library" in txt:
+        pkg = ""
+        manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
+        if manifest.exists():
+            mm = re.search(r'package="([^"]+)"', manifest.read_text(encoding="utf-8"))
+            if mm:
+                pkg = mm.group(1)
+        if not pkg:
+            pkg = "com.example." + gradle_file.parent.name.replace("-", "_")
+        txt += f'\nandroid {{\n    namespace "{pkg}"\n}}\n'
+        gradle_file.write_text(txt, encoding="utf-8")
+        print(f"Namespace added: {gradle_file}")
     if "namespace = project.group" not in content:
         content += "\nsubprojects {\n    afterEvaluate {\n        if (project.hasProperty(\"android\")) {\n            project.android {\n                if (namespace == null) {\n                    namespace = project.group.toString()\n                }\n            }\n        }\n    }\n}\n"
         root_gradle.write_text(content, encoding="utf-8")
