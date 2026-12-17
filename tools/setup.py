@@ -153,7 +153,7 @@ dependencyResolutionManagement {
 import re
 for gradle_file in pathlib.Path("android").rglob("build.gradle"):
     txt = gradle_file.read_text(encoding="utf-8")
-    if "namespace" not in txt and "com.android.library" in txt:
+    if "namespace" not in txt and ("com.android.library" in txt or "com.android.application" in txt):
         pkg = ""
         manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
         if manifest.exists():
@@ -165,6 +165,16 @@ for gradle_file in pathlib.Path("android").rglob("build.gradle"):
         txt += f'\nandroid {{\n    namespace "{pkg}"\n}}\n'
         gradle_file.write_text(txt, encoding="utf-8")
         print(f"Namespace added: {gradle_file}")
-    if "namespace = project.group" not in content:
-        content += "\nsubprojects {\n    afterEvaluate {\n        if (project.hasProperty(\"android\")) {\n            project.android {\n                if (namespace == null) {\n                    namespace = project.group.toString()\n                }\n            }\n        }\n    }\n}\n"
-        root_gradle.write_text(content, encoding="utf-8")
+   import re
+for gradle_file in pathlib.Path.home().joinpath(".pub-cache/hosted/pub.dev").glob("alarm-*/android/build.gradle"):
+    txt = gradle_file.read_text(encoding="utf-8")
+    if "namespace" not in txt:
+        ns = "com.example.alarm"
+        manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
+        if manifest.exists():
+            mm = re.search(r'package="([^"]+)"', manifest.read_text(encoding="utf-8"))
+            if mm:
+                ns = mm.group(1)
+        txt = txt.replace("android {", f'android {{\n    namespace "{ns}"', 1)
+        gradle_file.write_text(txt, encoding="utf-8")
+        print(f"Namespace added: {gradle_file}")
