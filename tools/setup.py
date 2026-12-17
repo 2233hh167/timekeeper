@@ -150,3 +150,9 @@ dependencyResolutionManagement {
         )
     settings_path.write_text(content, encoding="utf-8")
     print("settings.gradle.kts updated with mirrors and PREFER_PROJECT mode.")
+root_gradle = pathlib.Path("android/build.gradle.kts")
+if root_gradle.exists():
+    content = root_gradle.read_text(encoding="utf-8")
+    if "namespace = project.group" not in content:
+        content += "\nsubprojects {\n    afterEvaluate {\n        if (project.hasProperty(\"android\")) {\n            project.android {\n                if (namespace == null) {\n                    namespace = project.group.toString()\n                }\n            }\n        }\n    }\n}\n"
+        root_gradle.write_text(content, encoding="utf-8")
