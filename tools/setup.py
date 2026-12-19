@@ -61,7 +61,12 @@ if "desugaring" not in gs:
     )
     gs += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
     g.write_text(gs, encoding="utf-8")
-
+app_gradle = pathlib.Path("android/app/build.gradle.kts")
+if app_gradle.exists():
+    gs2 = app_gradle.read_text(encoding="utf-8")
+    gs2 = gs2.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 37")
+    gs2 = gs2.replace("compileSdkVersion = flutter.compileSdkVersion", "compileSdkVersion = 37")
+    app_gradle.write_text(gs2, encoding="utf-8")
 os.makedirs("assets", exist_ok=True)
 with wave.open("assets/alarm.wav", "w") as w:
     w.setnchannels(1)
@@ -169,4 +174,9 @@ for gradle_file in pathlib.Path.home().joinpath(".pub-cache/hosted/pub.dev").glo
     txt = txt.replace("compileSdkVersion 28", "compileSdkVersion 33")
     txt = txt.replace("compileSdk 29", "compileSdk 33")
     txt = txt.replace("compileSdk 28", "compileSdk 33")
+    gradle_file.write_text(txt, encoding="utf-8")
+for gradle_file in pathlib.Path.home().joinpath(".pub-cache/hosted/pub.dev").glob("alarm-*/android/build.gradle"):
+    txt = gradle_file.read_text(encoding="utf-8")
+    txt = txt.replace("compileSdkVersion 33", "compileSdkVersion 37")
+    txt = txt.replace("compileSdk 33", "compileSdk 37")
     gradle_file.write_text(txt, encoding="utf-8")
