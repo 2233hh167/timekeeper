@@ -15,7 +15,7 @@ subprocess.run(["flutter", "create", "--project-name", "timekeeper", "--platform
 if backup.exists():
     main_path.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
 
-subprocess.run(["flutter", "pub", "add", "flutter_tts", "alarm:^1.2.2", "permission_handler:^11.3.1", "speech_to_text", "shared_preferences"], check=True)
+subprocess.run(["flutter", "pub", "add", "flutter_tts", "alarm:^1.2.2", "permission_handler:^11.3.1", "speech_to_text", "shared_preferences", "android_alarm_manager_plus:^5.1.1"], check=True)
 m = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 s = m.read_text(encoding="utf-8")
 s = s.replace('android:label="timekeeper"', 'android:label="时间管家"')
