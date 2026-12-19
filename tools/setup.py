@@ -163,3 +163,10 @@ for gradle_file in pathlib.Path.home().joinpath(".pub-cache/hosted/pub.dev").glo
         txt = txt.replace("android {", f'android {{\n    namespace "{ns}"', 1)
         gradle_file.write_text(txt, encoding="utf-8")
         print(f"Namespace added: {gradle_file}")
+for gradle_file in pathlib.Path.home().joinpath(".pub-cache/hosted/pub.dev").glob("flutter_fgbg-*/android/build.gradle"):
+    txt = gradle_file.read_text(encoding="utf-8")
+    txt = txt.replace("compileSdkVersion 29", "compileSdkVersion 33")
+    txt = txt.replace("compileSdkVersion 28", "compileSdkVersion 33")
+    txt = txt.replace("compileSdk 29", "compileSdk 33")
+    txt = txt.replace("compileSdk 28", "compileSdk 33")
+    gradle_file.write_text(txt, encoding="utf-8")
