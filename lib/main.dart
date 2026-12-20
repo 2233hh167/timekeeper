@@ -143,11 +143,20 @@ Future<void> _scheduleAlarm(Task task, int lead) async {
     final text = '姐姐${_minsText(lead)}要开始${task.title}了哦，今天不要偷懒哦';
     _alarmTasks[id] = task;
     _alarmTexts[id] = text;
-    await Alarm.set(alarmSettings: AlarmSettings(
-      id: id, dateTime: at, assetAudioPath: 'assets/alarm.wav',
-      loopAudio: true, vibrate: true,
-      notificationTitle: text, notificationBody: '点我开始任务，不点会一直响哦', enableNotificationOnKill: true,
-    ));
+ await Alarm.set(
+  alarmSettings: AlarmSettings(
+    id: id,
+    dateTime: at,
+    assetAudioPath: 'assets/alarm.wav',
+    loopAudio: true,
+    vibrate: true,
+    notificationSettings: NotificationSettings(
+      title: text,
+      body: '点我开始任务，不点会一直响哦',
+      stopButton: '停止',
+    ),
+  ),
+);  
   } catch (_) {}
 }
 
@@ -161,18 +170,26 @@ Future<void> _testAlarm() async {
   _alarmTasks[id] = task;
   _alarmTexts[id] = text;
   try {
-    await Alarm.set(alarmSettings: AlarmSettings(
-      id: id, dateTime: DateTime.now().add(const Duration(seconds: 3)), assetAudioPath: 'assets/alarm.wav',
-      loopAudio: true, vibrate: true,
-      notificationTitle: text, notificationBody: '点我开始任务，不点会一直响哦', enableNotificationOnKill: true,
-    ));
-  } catch (_) {}
-}
+  await Alarm.set(
+    alarmSettings: AlarmSettings(
+      id: id,
+      dateTime: DateTime.now().add(const Duration(seconds: 3)),
+      assetAudioPath: 'assets/alarm.wav',
+      loopAudio: true,
+      vibrate: true,
+      notificationSettings: NotificationSettings(
+        title: text,
+        body: '点我开始任务，不点会一直响哦',
+        stopButton: '停止',
+      ),
+    ),
+  );
+} catch (_) {} 
 
 void _handleRing(dynamic data) {
   final int id = (data.id as num).toInt();
   final task = _alarmTasks[id];
-  final text = _alarmTexts[id] ?? data.notificationTitle?.toString() ?? '姐姐十分钟后要开始任务了哦，今天不要偷懒哦';
+  final text = _alarmTexts[id] ?? '姐姐十分钟后要开始任务了哦，今天不要偷懒哦';
   _ringTask = task;
   _ringText = text;
   _isRinging = true;
