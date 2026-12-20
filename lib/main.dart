@@ -145,7 +145,7 @@ Future<void> _scheduleAlarm(Task task, int lead) async {
     _alarmTexts[id] = text;
     await Alarm.set(alarmSettings: AlarmSettings(
       id: id, dateTime: at, assetAudioPath: 'assets/alarm.wav',
-      loopAudio: true, vibrate: true, fadeDuration: 0.3,volume: 1.0,
+      loopAudio: true, vibrate: true,
       notificationTitle: text, notificationBody: '点我开始任务，不点会一直响哦', enableNotificationOnKill: true,
     ));
   } catch (_) {}
@@ -163,7 +163,7 @@ Future<void> _testAlarm() async {
   try {
     await Alarm.set(alarmSettings: AlarmSettings(
       id: id, dateTime: DateTime.now().add(const Duration(seconds: 3)), assetAudioPath: 'assets/alarm.wav',
-      loopAudio: true, vibrate: true, fadeDuration: 0.3,volume: 1.0,
+      loopAudio: true, vibrate: true,
       notificationTitle: text, notificationBody: '点我开始任务，不点会一直响哦', enableNotificationOnKill: true,
     ));
   } catch (_) {}
