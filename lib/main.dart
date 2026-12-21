@@ -155,8 +155,13 @@ Future<void> _scheduleAlarm(Task task, int lead) async {
       body: '点我开始任务，不点会一直响哦',
       stopButton: '停止',
     ),
+    volumeSettings: VolumeSettings.fade(
+      volume: 0.8,
+      fadeDuration: const Duration(seconds: 5),
+      volumeEnforced: true,
+    ),
   ),
-);  
+);
   } catch (_) {}
 }
 
@@ -181,13 +186,13 @@ Future<void> _testAlarm() async {
         title: text,
         body: '点我开始任务，不点会一直响哦',
         stopButton: '停止',
-      ), volumeSettings: VolumeSettings.fade(
+      ), 
+      volumeSettings: VolumeSettings.fade(
     volume: 0.8,
     fadeDuration: const Duration(seconds: 5),
     volumeEnforced: true,
   ),
 ),
-    ),
   );
 } catch (_) {} 
 
