@@ -195,7 +195,7 @@ Future<void> _testAlarm() async {
 ),
   );
 } catch (_) {} 
-
+} 
 void _handleRing(dynamic data) {
   final int id = (data.id as num).toInt();
   final task = _alarmTasks[id];
