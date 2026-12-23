@@ -269,6 +269,7 @@ class _MainScreenState extends State<MainScreen> {
     _ttsTimer?.cancel();
     Future<void> speakOnce() async {
       if (!_isRinging) return;
+      await Future.delayed(const Duration(seconds: 1));
       try {
         await _tts.stop();
         await _tts.speak(_ringText);
@@ -287,6 +288,7 @@ class _MainScreenState extends State<MainScreen> {
     _ttsTimer?.cancel();
     try { await _tts.stop(); } catch (_) {}
     try { await Alarm.stop(id); } catch (_) {}
+   try { await Alarm.stopAll(); } catch (_) {} 
     final task = _ringTask;
     _ringTask = null;
     if (!mounted) return;
@@ -353,16 +355,18 @@ class _MainScreenState extends State<MainScreen> {
     _saveData();
   }
 
-  bool _checkConflict(String date, int s, int e, {String? excludeId}) {
-    for (var t in tasks) {
-      if (t.id == excludeId) continue;
-      if (t.isCompleted) continue;
-      if (t.id.startsWith('test_')) continue;
-      if (t.date != date) continue;
-      if (s < t.endMin && t.startMin < e) return true;
-    }
-    return false;
+bool _checkConflict(String date, int s, int e, {String? excludeId}) {
+  for (var t in tasks) {
+    if (t.id == excludeId) continue;
+    if (t.isCompleted) continue;
+    if (t.id.startsWith('test_')) continue;
+    if (t.date != date) continue;
+    final te = t.endMin > t.startMin ? t.endMin : t.endMin + 1440;
+    final ee = e > s ? e : e + 1440;
+    if (s < te && t.startMin < ee) return true;
   }
+  return false;
+} 
 
   @override
   void dispose() {
@@ -448,13 +452,30 @@ class _TaskPageState extends State<TaskPage> {
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: ctrl, decoration: InputDecoration(labelText: '任务名称', suffixIcon: IconButton(
           icon: Icon(listening ? Icons.graphic_eq : Icons.mic),
-          onPressed: () async {
-            final ok = await speech.initialize(onStatus: (st) { if (st == 'done' || st == 'notListening') setS(() => listening = false); });
-            if (!ok) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('此手机不支持语音识别，可直接打字'))); return; }
-            try { await Permission.microphone.request(); } catch (_) {}
-            setS(() => listening = true);
-            speech.listen(localeId: 'zh_CN', onResult: (r) => setS(() => ctrl.text = r.recognizedWords), listenFor: const Duration(seconds: 8), pauseFor: const Duration(seconds: 3));
-          },
+       onPressed: () async {
+  try { await Permission.microphone.request(); } catch (_) {}
+  final ok = await speech.initialize(
+    onStatus: (st) {
+      if (st == 'done' || st == 'notListening') {
+        setS(() => listening = false);
+      }
+    },
+  );
+  if (!ok) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('此手机不支持语音识别，可直接打字')),
+    );
+    return;
+  }
+  setS(() => listening = true);
+  speech.listen(
+    localeId: 'zh_CN',
+    onResult: (r) => setS(() => ctrl.text = r.recognizedWords),
+    listenFor: const Duration(seconds: 8),
+    pauseFor: const Duration(seconds: 3),
+  );
+},    
+          
         ))),
         Row(children: [const Text('日期:'), TextButton(onPressed: () async {
           final d = await showDatePicker(context: ctx, initialDate: date, firstDate: DateTime(2020), lastDate: DateTime(2100));
@@ -704,7 +725,7 @@ class _ReviewPageState extends State<ReviewPage> {
               leading: const Icon(Icons.money, color: Colors.green),
               title: Text(b.title),
               subtitle: Text(b.date),
-              trailing: Text('-trailing: Text('- ¥${b.amount.toStringAsFixed(1)}', style: const TextStyle(color: Colors.red)),
+              trailing: Text('- ¥${b.amount.toStringAsFixed(1)}', style: const TextStyle(color: Colors.red)),
             )),
         ])),
       ]),
@@ -737,7 +758,7 @@ class _TimingPageState extends State<TimingPage> {
     final endSec = widget.task.endMin * 60;
     final total = (endSec - startSec).clamp(1, 86400);
     final elapsed = (nowSec - startSec).clamp(0, total);
-    final p = elapsed / total;
+    final p = (widget.task.date == todayStr()) ? elapsed / total : 0.0;
     if (mounted) setState(() => _p = p);
     if (p >= 1.0 && !_done) {
       _done = true;
