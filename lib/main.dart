@@ -24,45 +24,66 @@ String fmtTime(int mins) =>
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: '时间管家',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue), useMaterial3: true),
-    home: const MainScreen(),
-  );
+  Widget build(BuildContext context) => const MainScreen();
 }
 
 class Task {
   String id, title, date;
-  int priority, startMin, endMin;
+  int priority, startMin, endMin, lead;
   bool isCompleted;
   int? alarmId;
-  Task({required this.id, required this.title, required this.priority, required this.date,
-    required this.startMin, required this.endMin, this.isCompleted = false, this.alarmId});
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'priority': priority,
-    'date': date, 'startMin': startMin, 'endMin': endMin, 'isCompleted': isCompleted, 'alarmId': alarmId};
+  Task({
+    required this.id,
+    required this.title,
+    required this.priority,
+    required this.date,
+    required this.startMin,
+    required this.endMin,
+    this.isCompleted = false,
+    this.alarmId,
+    this.lead = 10,
+  });
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'priority': priority,
+        'date': date,
+        'startMin': startMin,
+        'endMin': endMin,
+        'isCompleted': isCompleted,
+        'alarmId': alarmId,
+        'lead': lead,
+      };
   factory Task.fromJson(Map<String, dynamic> m) => Task(
-    id: (m['id'] ?? '').toString(), title: (m['title'] ?? '').toString(),
-    priority: (m['priority'] is num) ? (m['priority'] as num).toInt() : 2,
-    date: (m['date'] ?? todayStr()).toString(),
-    startMin: (m['startMin'] is num) ? (m['startMin'] as num).toInt() : 540,
-    endMin: (m['endMin'] is num) ? (m['endMin'] as num).toInt() : 600,
-    isCompleted: m['isCompleted'] == true,
-    alarmId: (m['alarmId'] is num) ? (m['alarmId'] as num).toInt() : null,
-  );
+        id: (m['id'] ?? '').toString(),
+        title: (m['title'] ?? '').toString(),
+        priority: (m['priority'] is num) ? (m['priority'] as num).toInt() : 2,
+        date: (m['date'] ?? todayStr()).toString(),
+        startMin: (m['startMin'] is num) ? (m['startMin'] as num).toInt() : 540,
+        endMin: (m['endMin'] is num) ? (m['endMin'] as num).toInt() : 600,
+        isCompleted: m['isCompleted'] == true,
+        alarmId: (m['alarmId'] is num) ? (m['alarmId'] as num).toInt() : null,
+        lead: (m['lead'] is num) ? (m['lead'] as num).toInt() : 10,
+      );
 }
 
 class Bill {
-  String title;
+  String title, date;
   double amount;
-  Bill({required this.title, required this.amount});
-  Map<String, dynamic> toJson() => {'title': title, 'amount': amount};
-  factory Bill.fromJson(Map<String, dynamic> m) =>
-      Bill(title: (m['title'] ?? '其他').toString(), amount: (m['amount'] is num) ? (m['amount'] as num).toDouble() : 0);
+  Bill({required this.title, required this.amount, String? date})
+      : date = date ?? todayStr();
+  Map<String, dynamic> toJson() => {'title': title, 'amount': amount, 'date': date};
+  factory Bill.fromJson(Map<String, dynamic> m) => Bill(
+        title: (m['title'] ?? '其他').toString(),
+        amount: (m['amount'] is num) ? (m['amount'] as num).toDouble() : 0,
+        date: (m['date'] ?? todayStr()).toString(),
+      );
 }
+
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
-  @override State<MainScreen> createState() => _MainScreenState();
+  @override
+  State<MainScreen> createState() => _MainScreenState();
 }
 
 class _MainScreenState extends State<MainScreen> {
@@ -79,8 +100,10 @@ class _MainScreenState extends State<MainScreen> {
   Task? _ringTask;
   final Map<int, Task> _alarmTasks = {};
   final Map<int, String> _alarmTexts = {};
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
-  @override void initState() {
+  @override
+  void initState() {
     super.initState();
     _initTts();
     _loadData();
@@ -95,7 +118,9 @@ class _MainScreenState extends State<MainScreen> {
       await _tts.setPitch(1.35);
       await _tts.setSpeechRate(0.6);
       await _tts.setVolume(1.0);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('TTS init error: $e');
+    }
   }
 
   Future<void> _loadData() async {
@@ -103,10 +128,14 @@ class _MainScreenState extends State<MainScreen> {
     final ts = _prefs!.getString('tasks_v2');
     final bs = _prefs!.getString('bills_v2');
     if (ts != null) {
-      tasks = (jsonDecode(ts) as List).map((e) => Task.fromJson(Map<String, dynamic>.from(e))).toList();
+      tasks = (jsonDecode(ts) as List)
+          .map((e) => Task.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
     }
     if (bs != null) {
-      bills = (jsonDecode(bs) as List).map((e) => Bill.fromJson(Map<String, dynamic>.from(e))).toList();
+      bills = (jsonDecode(bs) as List)
+          .map((e) => Bill.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
     }
     if (mounted) setState(() {});
   }
@@ -123,116 +152,157 @@ class _MainScreenState extends State<MainScreen> {
     try { await Permission.ignoreBatteryOptimizations.request(); } catch (_) {}
   }
 
-  String _minsText(int lead) => lead == 0 ? '现在' : lead == 1 ? '1分钟后' : lead == 5 ? '5分钟后' : lead == 10 ? '十分钟后' : '$lead分钟后';
-Future<void> _scheduleAlarm(Task task, int lead) async {
-  await _reqPerms();
-  try {
-    final p = task.date.split('-').map(int.parse).toList();
-    final start = DateTime(p[0], p[1], p[2], task.startMin ~/ 60, task.startMin % 60);
-    var at = start.subtract(Duration(minutes: lead));
-    if (at.isBefore(DateTime.now())) {
-      if (start.isAfter(DateTime.now())) {
-        at = DateTime.now().add(const Duration(seconds: 2));
-      } else {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('开始时间已过，未设闹钟')));
-        return;
+  String _minsText(int lead) =>
+      lead == 0 ? '现在' : lead == 1 ? '1分钟后' : lead == 5 ? '5分钟后' : lead == 10 ? '十分钟后' : '$lead分钟后';Future<void> _scheduleAlarm(Task task, int lead) async {
+    await _reqPerms();
+    try {
+      final p = task.date.split('-').map(int.parse).toList();
+      final start = DateTime(p[0], p[1], p[2], task.startMin ~/ 60, task.startMin % 60);
+      var at = start.subtract(Duration(minutes: lead));
+      if (at.isBefore(DateTime.now())) {
+        if (start.isAfter(DateTime.now())) {
+          at = DateTime.now().add(const Duration(seconds: 2));
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('开始时间已过，未设闹钟')),
+            );
+          }
+          return;
+        }
       }
+      final id = _nextAlarmId++;
+      task.alarmId = id;
+      task.lead = lead;
+      final text = '姐姐${_minsText(lead)}要开始${task.title}了哦，今天不要偷懒哦';
+      _alarmTasks[id] = task;
+      _alarmTexts[id] = text;
+      await Alarm.set(
+        alarmSettings: AlarmSettings(
+          id: id,
+          dateTime: at,
+          assetAudioPath: 'assets/alarm.wav',
+          loopAudio: true,
+          vibrate: true,
+          notificationSettings: NotificationSettings(
+            title: text,
+            body: '点我开始任务，不点会一直响哦',
+            stopButton: '停止',
+          ),
+          volumeSettings: VolumeSettings.fade(
+            volume: 0.8,
+            fadeDuration: const Duration(seconds: 5),
+            volumeEnforced: true,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Alarm set error: $e');
     }
+  }
+
+  Future<void> _testAlarm() async {
+    await _reqPerms();
     final id = _nextAlarmId++;
-    task.alarmId = id;
-    final text = '姐姐${_minsText(lead)}要开始${task.title}了哦，今天不要偷懒哦';
+    final text = '姐姐十分钟后要开始听歌了哦，今天不要偷懒哦';
+    final now = DateTime.now();
+    final st = (now.hour * 60 + now.minute + 10) % 1440;
+    final task = Task(
+      id: 'test_${DateTime.now().millisecondsSinceEpoch}',
+      title: '听歌',
+      priority: 1,
+      date: todayStr(),
+      startMin: st,
+      endMin: (st + 10) % 1440,
+      lead: 10,
+    );
     _alarmTasks[id] = task;
     _alarmTexts[id] = text;
- await Alarm.set(
-  alarmSettings: AlarmSettings(
-    id: id,
-    dateTime: at,
-    assetAudioPath: 'assets/alarm.wav',
-    loopAudio: true,
-    vibrate: true,
-    notificationSettings: NotificationSettings(
-      title: text,
-      body: '点我开始任务，不点会一直响哦',
-      stopButton: '停止',
-    ),
-    volumeSettings: VolumeSettings.fade(
-      volume: 0.8,
-      fadeDuration: const Duration(seconds: 5),
-      volumeEnforced: true,
-    ),
-  ),
-);
-  } catch (_) {}
-}
-
-Future<void> _testAlarm() async {
-  await _reqPerms();
-  final id = _nextAlarmId++;
-  final text = '姐姐十分钟后要开始听歌了哦，今天不要偷懒哦';
-  final now = DateTime.now();
-  final st = (now.hour * 60 + now.minute + 10) % 1440;
-  final task = Task(id: 'test', title: '听歌', priority: 1, date: todayStr(), startMin: st, endMin: (st + 10) % 1440);
-  _alarmTasks[id] = task;
-  _alarmTexts[id] = text;
-  try {
-  await Alarm.set(
-    alarmSettings: AlarmSettings(
-      id: id,
-      dateTime: DateTime.now().add(const Duration(seconds: 3)),
-      assetAudioPath: 'assets/alarm.wav',
-      loopAudio: true,
-      vibrate: true,
-      notificationSettings: NotificationSettings(
-        title: text,
-        body: '点我开始任务，不点会一直响哦',
-        stopButton: '停止',
-      ), 
-      volumeSettings: VolumeSettings.fade(
-    volume: 0.8,
-    fadeDuration: const Duration(seconds: 5),
-    volumeEnforced: true,
-  ),
-),
-  );
-} catch (_) {} 
-} 
-void _handleRing(dynamic data) {
-  final int id = (data.id as num).toInt();
-  final task = _alarmTasks[id];
-  final text = _alarmTexts[id] ?? '姐姐十分钟后要开始任务了哦，今天不要偷懒哦';
-  _ringTask = task;
-  _ringText = text;
-  _isRinging = true;
-  _startSpeakLoop();
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted) Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlarmRingPage(text: text, onStart: () => _stopAlarm(id))));
-  });
-}
-
-void _startSpeakLoop() {
-  _ttsTimer?.cancel();
-  Future<void> speakOnce() async {
-    if (!_isRinging) return;
-    try { await _tts.stop(); await _tts.speak(_ringText); } catch (_) {}
-    if (_isRinging) _ttsTimer = Timer(const Duration(seconds: 7), speakOnce);
+    try {
+      await Alarm.set(
+        alarmSettings: AlarmSettings(
+          id: id,
+          dateTime: DateTime.now().add(const Duration(seconds: 3)),
+          assetAudioPath: 'assets/alarm.wav',
+          loopAudio: true,
+          vibrate: true,
+          notificationSettings: NotificationSettings(
+            title: text,
+            body: '点我开始任务，不点会一直响哦',
+            stopButton: '停止',
+          ),
+          volumeSettings: VolumeSettings.fade(
+            volume: 0.8,
+            fadeDuration: const Duration(seconds: 5),
+            volumeEnforced: true,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Test alarm set error: $e');
+    }
   }
-  speakOnce();
-}
-Future<void> _stopAlarm(int id) async {
+
+  void _handleRing(dynamic data) {
+    final int id = (data.id as num).toInt();
+    final task = _alarmTasks[id];
+    final text = _alarmTexts[id] ?? '姐姐十分钟后要开始任务了哦，今天不要偷懒哦';
+    _ringTask = task;
+    _ringText = text;
+    _isRinging = true;
+    _startSpeakLoop();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _navKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => AlarmRingPage(
+              text: text,
+              onStart: () => _stopAlarm(id),
+            ),
+          ),
+        );
+      }
+    });
+  }
+
+  void _startSpeakLoop() {
+    _ttsTimer?.cancel();
+    Future<void> speakOnce() async {
+      if (!_isRinging) return;
+      try {
+        await _tts.stop();
+        await _tts.speak(_ringText);
+      } catch (e) {
+        debugPrint('TTS speak error: $e');
+      }
+      if (_isRinging) {
+        _ttsTimer = Timer(const Duration(seconds: 7), speakOnce);
+      }
+    }
+    speakOnce();
+  }
+
+  Future<void> _stopAlarm(int id) async {
     _isRinging = false;
     _ttsTimer?.cancel();
     try { await _tts.stop(); } catch (_) {}
     try { await Alarm.stop(id); } catch (_) {}
     final task = _ringTask;
+    _ringTask = null;
     if (!mounted) return;
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    if (task != null) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => TimingPage(
-        task: task, onComplete: () async {
-          setState(() => task.isCompleted = true);
-          await _saveData();
-        },
-      )));
+    _navKey.currentState?.popUntil((r) => r.isFirst);
+    if (task != null && !task.id.startsWith('test_')) {
+      _navKey.currentState?.push(
+        MaterialPageRoute(
+          builder: (_) => TimingPage(
+            task: task,
+            onComplete: () async {
+              setState(() => task.isCompleted = true);
+              await _saveData();
+            },
+          ),
+        ),
+      );
     }
   }
 
@@ -251,66 +321,130 @@ Future<void> _stopAlarm(int id) async {
     _scheduleAlarm(task, lead);
   }
 
+  Future<void> _updateTask(Task oldTask, Task newTask, int lead) async {
+    if (oldTask.alarmId != null) {
+      try { await Alarm.stop(oldTask.alarmId!); } catch (_) {}
+    }
+    setState(() {
+      final idx = tasks.indexWhere((t) => t.id == oldTask.id);
+      if (idx != -1) tasks[idx] = newTask;
+      tasks.sort((a, b) {
+        final c = a.priority.compareTo(b.priority);
+        if (c != 0) return c;
+        final d = a.date.compareTo(b.date);
+        if (d != 0) return d;
+        return a.startMin.compareTo(b.startMin);
+      });
+    });
+    await _saveData();
+    await _scheduleAlarm(newTask, lead);
+  }
+
+  Future<void> _deleteTask(Task task) async {
+    if (task.alarmId != null) {
+      try { await Alarm.stop(task.alarmId!); } catch (_) {}
+    }
+    setState(() => tasks.removeWhere((t) => t.id == task.id));
+    await _saveData();
+  }
+
   void _completeTask(Task task) {
     setState(() => task.isCompleted = true);
     _saveData();
   }
 
-  bool _checkConflict(String date, int s, int e) {
+  bool _checkConflict(String date, int s, int e, {String? excludeId}) {
     for (var t in tasks) {
-      if (t.date == date && s < t.endMin && t.startMin < e) return true;
+      if (t.id == excludeId) continue;
+      if (t.isCompleted) continue;
+      if (t.id.startsWith('test_')) continue;
+      if (t.date != date) continue;
+      if (s < t.endMin && t.startMin < e) return true;
     }
     return false;
   }
 
-  @override void dispose() {
+  @override
+  void dispose() {
     _ttsTimer?.cancel();
     _ringSub?.cancel();
     _tts.stop();
     super.dispose();
   }
 
-  @override Widget build(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final pages = [
-      TaskPage(tasks: tasks, onAddTask: _addTask, onCompleteTask: _completeTask, checkConflict: _checkConflict, onTestAlarm: _testAlarm),
-      AccountPage(bills: bills, onAddBill: (b) { setState(() => bills.add(b)); _saveData(); }),
-      ReviewPage(tasks: tasks),
+      TaskPage(
+        tasks: tasks,
+        onAddTask: _addTask,
+        onUpdateTask: _updateTask,
+        onDeleteTask: _deleteTask,
+        onCompleteTask: _completeTask,
+        checkConflict: _checkConflict,
+        onTestAlarm: _testAlarm,
+      ),
+      AccountPage(
+        bills: bills,
+        onAddBill: (b) {
+          setState(() => bills.add(b));
+          _saveData();
+        },
+        onDeleteBill: (i) {
+          setState(() => bills.removeAt(i));
+          _saveData();
+        },
+      ),
+      ReviewPage(tasks: tasks, bills: bills),
     ];
-    return Scaffold(
-      body: pages[_currentIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (i) => setState(() => _currentIndex = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.task), label: '任务'),
-          NavigationDestination(icon: Icon(Icons.mic), label: '记账'),
-          NavigationDestination(icon: Icon(Icons.history), label: '复盘'),
-        ],
+    return MaterialApp(
+      navigatorKey: _navKey,
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
+        useMaterial3: true,
+      ),
+      home: Scaffold(
+        body: pages[_currentIndex],
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _currentIndex,
+          onDestinationSelected: (i) => setState(() => _currentIndex = i),
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.task), label: '任务'),
+            NavigationDestination(icon: Icon(Icons.mic), label: '记账'),
+            NavigationDestination(icon: Icon(Icons.history), label: '复盘'),
+          ],
+        ),
       ),
     );
   }
-}
- class TaskPage extends StatefulWidget {
+}class TaskPage extends StatefulWidget {
   final List<Task> tasks;
   final Function(Task, int) onAddTask;
+  final Function(Task, Task, int) onUpdateTask;
+  final Function(Task) onDeleteTask;
   final Function(Task) onCompleteTask;
-  final bool Function(String, int, int) checkConflict;
+  final bool Function(String, int, int, {String? excludeId}) checkConflict;
   final VoidCallback onTestAlarm;
-  const TaskPage({super.key, required this.tasks, required this.onAddTask, required this.onCompleteTask, required this.checkConflict, required this.onTestAlarm});
+  const TaskPage({super.key, required this.tasks, required this.onAddTask, required this.onUpdateTask,
+    required this.onDeleteTask, required this.onCompleteTask, required this.checkConflict, required this.onTestAlarm});
   @override State<TaskPage> createState() => _TaskPageState();
 }
 
 class _TaskPageState extends State<TaskPage> {
-  void _showDialog() async {
-    final ctrl = TextEditingController();
-    int p = 1, lead = 10;
-    DateTime date = DateTime.now();
-    TimeOfDay s = TimeOfDay.now();
-    TimeOfDay e = TimeOfDay(hour: (s.hour + 1) % 24, minute: s.minute);
+  void _showDialog({Task? editTask}) async {
+    final ctrl = TextEditingController(text: editTask?.title ?? '');
+    int p = editTask?.priority ?? 1;
+    int lead = editTask?.lead ?? 10;
+    DateTime date = editTask != null ? DateTime.parse(editTask.date) : DateTime.now();
+    TimeOfDay s = editTask != null ? TimeOfDay(hour: editTask.startMin ~/ 60, minute: editTask.startMin % 60) : TimeOfDay.now();
+    TimeOfDay e = editTask != null
+        ? TimeOfDay(hour: editTask.endMin ~/ 60, minute: editTask.endMin % 60)
+        : TimeOfDay(hour: (TimeOfDay.now().hour + 1) % 24, minute: TimeOfDay.now().minute);
     final SpeechToText speech = SpeechToText();
     bool listening = false;
     await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
-      title: const Text('添加新任务'),
+      title: Text(editTask == null ? '添加新任务' : '编辑任务'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: ctrl, decoration: InputDecoration(labelText: '任务名称', suffixIcon: IconButton(
           icon: Icon(listening ? Icons.graphic_eq : Icons.mic),
@@ -342,6 +476,8 @@ class _TaskPageState extends State<TaskPage> {
         ], onChanged: (v) => setS(() => lead = v!)),
       ])),
       actions: [
+        if (editTask != null)
+          TextButton(onPressed: () { Navigator.pop(ctx); widget.onDeleteTask(editTask); }, child: const Text('删除', style: TextStyle(color: Colors.red))),
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
         FilledButton(onPressed: () {
           if (ctrl.text.isEmpty) return;
@@ -349,17 +485,28 @@ class _TaskPageState extends State<TaskPage> {
           final em = e.hour * 60 + e.minute;
           if (em <= sm) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('结束时间必须晚于开始!'))); return; }
           final ds = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-          final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em);
-          if (widget.checkConflict(ds, sm, em)) {
-            showDialog(context: ctx, builder: (c) => AlertDialog(title: const Text('⚠️ 时间冲突'), content: const Text('时间重叠，强行添加？'), actions: [
-              TextButton(onPressed: () => Navigator.pop(c), child: const Text('改时间')),
-              FilledButton(onPressed: () { Navigator.pop(c); widget.onAddTask(task, lead); Navigator.pop(ctx); }, child: const Text('仍添加')),
-            ]));
-          } else { widget.onAddTask(task, lead); Navigator.pop(ctx); }
+          if (editTask == null) {
+            final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead);
+            if (widget.checkConflict(ds, sm, em)) {
+              showDialog(context: ctx, builder: (c) => AlertDialog(title: const Text('⚠️ 时间冲突'), content: const Text('时间重叠，强行添加？'), actions: [
+                TextButton(onPressed: () => Navigator.pop(c), child: const Text('改时间')),
+                FilledButton(onPressed: () { Navigator.pop(c); widget.onAddTask(task, lead); Navigator.pop(ctx); }, child: const Text('仍添加')),
+              ]));
+            } else { widget.onAddTask(task, lead); Navigator.pop(ctx); }
+          } else {
+            final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead);
+            if (widget.checkConflict(ds, sm, em, excludeId: editTask.id)) {
+              showDialog(context: ctx, builder: (c) => AlertDialog(title: const Text('⚠️ 时间冲突'), content: const Text('时间重叠，强行修改？'), actions: [
+                TextButton(onPressed: () => Navigator.pop(c), child: const Text('改时间')),
+                FilledButton(onPressed: () { Navigator.pop(c); widget.onUpdateTask(editTask, newTask, lead); Navigator.pop(ctx); }, child: const Text('仍修改')),
+              ]));
+            } else { widget.onUpdateTask(editTask, newTask, lead); Navigator.pop(ctx); }
+          }
         }, child: const Text('保存')),
       ],
     )));
   }
+
   @override Widget build(BuildContext context) {
     final today = todayStr();
     final todayTasks = widget.tasks.where((t) => t.date == today).toList();
@@ -383,20 +530,23 @@ class _TaskPageState extends State<TaskPage> {
               leading: Container(width: 6, height: 44, color: t.priority == 1 ? Colors.red : (t.priority == 2 ? Colors.blue : Colors.grey)),
               title: Text(t.title, style: TextStyle(decoration: t.isCompleted ? TextDecoration.lineThrough : null)),
               subtitle: Text('${t.date == today ? '今天' : t.date} ${fmtTime(t.startMin)}-${fmtTime(t.endMin)}'),
-              trailing: t.isCompleted ? const Icon(Icons.check_circle, color: Colors.green) : const Icon(Icons.radio_button_unchecked),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (t.isCompleted) const Icon(Icons.check_circle, color: Colors.green) else const Icon(Icons.radio_button_unchecked),
+                IconButton(icon: const Icon(Icons.edit, size: 20), onPressed: () => _showDialog(editTask: t)),
+              ]),
               onTap: () { if (!t.isCompleted) Navigator.push(ctx, MaterialPageRoute(builder: (c) => TimingPage(task: t, onComplete: () => widget.onCompleteTask(t)))); },
             ));
           },
         )),
       ]),
-      floatingActionButton: FloatingActionButton(onPressed: _showDialog, child: const Icon(Icons.add)),
+      floatingActionButton: FloatingActionButton(onPressed: () => _showDialog(), child: const Icon(Icons.add)),
     );
   }
-}
-class AccountPage extends StatefulWidget {
+}class AccountPage extends StatefulWidget {
   final List<Bill> bills;
   final Function(Bill) onAddBill;
-  const AccountPage({super.key, required this.bills, required this.onAddBill});
+  final Function(int) onDeleteBill;
+  const AccountPage({super.key, required this.bills, required this.onAddBill, required this.onDeleteBill});
   @override State<AccountPage> createState() => _AccountPageState();
 }
 
@@ -408,7 +558,9 @@ class _AccountPageState extends State<AccountPage> {
   @override void initState() { super.initState(); _init(); }
 
   Future<void> _init() async {
-    try { _ready = await _speech.initialize(onStatus: (s) { if (s == 'done' || s == 'notListening') { if (mounted) setState(() => _listening = false); } }); } catch (_) { _ready = false; }
+    try {
+      _ready = await _speech.initialize(onStatus: (s) { if (s == 'done' || s == 'notListening') { if (mounted) setState(() => _listening = false); } });
+    } catch (e) { debugPrint('Speech init error: $e'); _ready = false; }
     if (mounted) setState(() {});
   }
 
@@ -447,7 +599,8 @@ class _AccountPageState extends State<AccountPage> {
       ],
     ));
   }
-@override Widget build(BuildContext context) {
+
+  @override Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('语音记账'), backgroundColor: Colors.green, foregroundColor: Colors.white, actions: [
         IconButton(onPressed: _manual, icon: const Icon(Icons.edit)),
@@ -459,7 +612,11 @@ class _AccountPageState extends State<AccountPage> {
           itemBuilder: (c, i) => ListTile(
             leading: const Icon(Icons.money, color: Colors.green),
             title: Text(widget.bills[i].title),
-            trailing: Text('- ¥${widget.bills[i].amount.toStringAsFixed(1)}', style: const TextStyle(color: Colors.red)),
+            subtitle: Text(widget.bills[i].date),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('- ¥${widget.bills[i].amount.toStringAsFixed(1)}', style: const TextStyle(color: Colors.red)),
+              IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => widget.onDeleteBill(i)),
+            ]),
           ),
         )),
         Padding(padding: const EdgeInsets.all(24), child: FloatingActionButton.large(
@@ -470,16 +627,21 @@ class _AccountPageState extends State<AccountPage> {
       ]),
     );
   }
-}
-
-class ReviewPage extends StatefulWidget {
+}class ReviewPage extends StatefulWidget {
   final List<Task> tasks;
-  const ReviewPage({super.key, required this.tasks});
+  final List<Bill> bills;
+  const ReviewPage({super.key, required this.tasks, required this.bills});
   @override State<ReviewPage> createState() => _ReviewPageState();
 }
 
 class _ReviewPageState extends State<ReviewPage> {
   String mode = '本月';
+
+  bool _inRange(String date, String today, String prefix) {
+    if (mode == '今日') return date == today;
+    if (mode == '本月') return date.startsWith(prefix);
+    return true;
+  }
 
   @override Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -500,6 +662,10 @@ class _ReviewPageState extends State<ReviewPage> {
     }
     done.sort((a, b) => b.date.compareTo(a.date));
     final rate = total == 0 ? 0.0 : done.length / total;
+    final filteredBills = widget.bills.where((b) => _inRange(b.date, today, prefix)).toList();
+    double totalExpense = 0;
+    for (var b in filteredBills) { totalExpense += b.amount; }
+
     return Scaffold(
       appBar: AppBar(title: const Text('复盘'), backgroundColor: Colors.orange, foregroundColor: Colors.white),
       body: Column(children: [
@@ -510,24 +676,42 @@ class _ReviewPageState extends State<ReviewPage> {
           const SizedBox(width: 8),
           ChoiceChip(label: const Text('全部'), selected: mode == '全部', onSelected: (_) => setState(() => mode = '全部')),
         ])),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Column(children: [
-          Text('完成 ${done.length} / $total', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          LinearProgressIndicator(value: rate, minHeight: 10, borderRadius: BorderRadius.circular(6)),
+        Expanded(child: ListView(children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Column(children: [
+            Text('完成 ${done.length} / $total', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: rate, minHeight: 10, borderRadius: BorderRadius.circular(6)),
+          ])),
+          const SizedBox(height: 16),
+          if (done.isNotEmpty) ...[
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Text('已完成任务', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            ...done.map((t) => ListTile(
+              leading: const Icon(Icons.check_circle, color: Colors.green),
+              title: Text(t.title),
+              subtitle: Text('${t.date} ${fmtTime(t.startMin)}-${fmtTime(t.endMin)}'),
+            )),
+          ],
+          const Divider(height: 32),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('记账复盘', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text('共 ${filteredBills.length} 笔，总支出：¥${totalExpense.toStringAsFixed(1)}', style: const TextStyle(fontSize: 15)),
+          ])),
+          if (filteredBills.isEmpty)
+            const Padding(padding: EdgeInsets.all(16), child: Text('这个范围还没有记账'))
+          else
+            ...filteredBills.map((b) => ListTile(
+              leading: const Icon(Icons.money, color: Colors.green),
+              title: Text(b.title),
+              subtitle: Text(b.date),
+              trailing: Text('-trailing: Text('- ¥${b.amount.toStringAsFixed(1)}', style: const TextStyle(color: Colors.red)),
+            )),
         ])),
-        const SizedBox(height: 8),
-        Expanded(child: done.isEmpty ? const Center(child: Text('这个范围还没有完成的任务')) : ListView.builder(
-          itemCount: done.length,
-          itemBuilder: (c, i) => ListTile(
-            leading: const Icon(Icons.check_circle, color: Colors.green),
-            title: Text(done[i].title),
-            subtitle: Text('${done[i].date} ${fmtTime(done[i].startMin)}-${fmtTime(done[i].endMin)}'),
-          ),
-        )),
       ]),
     );
   }
 }
+
 class TimingPage extends StatefulWidget {
   final Task task;
   final VoidCallback onComplete;
@@ -538,27 +722,62 @@ class TimingPage extends StatefulWidget {
 class _TimingPageState extends State<TimingPage> {
   double _p = 0.0;
   Timer? _timer;
+  bool _done = false;
+
   @override void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 100), (t) {
-      if (_p >= 1.0) { t.cancel(); widget.onComplete(); _show(); return; }
-      setState(() => _p += 0.01);
-    });
+    _update();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _update());
   }
-  void _show() => showDialog(context: context, barrierDismissible: false, builder: (c) => AlertDialog(
-    title: const Text('🎉 恭喜完成'),
-    content: Text('已完成：${widget.task.title}'),
-    actions: [FilledButton(onPressed: () { Navigator.pop(c); Navigator.pop(context); }, child: const Text('好的'))],
-  ));
+
+  void _update() {
+    final now = DateTime.now();
+    final nowSec = now.hour * 3600 + now.minute * 60 + now.second;
+    final startSec = widget.task.startMin * 60;
+    final endSec = widget.task.endMin * 60;
+    final total = (endSec - startSec).clamp(1, 86400);
+    final elapsed = (nowSec - startSec).clamp(0, total);
+    final p = elapsed / total;
+    if (mounted) setState(() => _p = p);
+    if (p >= 1.0 && !_done) {
+      _done = true;
+      _timer?.cancel();
+      widget.onComplete();
+      _show();
+    }
+  }
+
+  void _show() => showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => AlertDialog(
+      title: const Text('🎉 恭喜完成'),
+      content: Text('已完成：${widget.task.title}'),
+      actions: [
+        FilledButton(
+          onPressed: () { Navigator.pop(c); Navigator.pop(context); },
+          child: const Text('好的'),
+        ),
+      ],
+    ),
+  );
+
   @override void dispose() { _timer?.cancel(); super.dispose(); }
+
   @override Widget build(BuildContext context) {
-    return Scaffold(appBar: AppBar(title: Text(widget.task.title)), body: Padding(padding: const EdgeInsets.all(30), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      const Text('任务进度', style: TextStyle(fontSize: 24)),
-      const SizedBox(height: 30),
-      LinearProgressIndicator(value: _p, minHeight: 20, borderRadius: BorderRadius.circular(10)),
-      const SizedBox(height: 20),
-      Text('${(_p * 100).toInt()}%', style: const TextStyle(fontSize: 30)),
-    ])));
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.task.title)),
+      body: Padding(
+        padding: const EdgeInsets.all(30),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          const Text('任务进度', style: TextStyle(fontSize: 24)),
+          const SizedBox(height: 30),
+          LinearProgressIndicator(value: _p, minHeight: 20, borderRadius: BorderRadius.circular(10)),
+          const SizedBox(height: 20),
+          Text('${(_p * 100).toInt()}%', style: const TextStyle(fontSize: 30)),
+        ]),
+      ),
+    );
   }
 }
 
@@ -567,15 +786,30 @@ class AlarmRingPage extends StatelessWidget {
   final VoidCallback onStart;
   const AlarmRingPage({super.key, required this.text, required this.onStart});
   @override Widget build(BuildContext context) {
-    return PopScope(canPop: false, child: Scaffold(
-      backgroundColor: const Color(0xFFFFF3E0),
-      body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        const Icon(Icons.alarm, size: 80, color: Colors.deepOrange),
-        const SizedBox(height: 20),
-        Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 40),
-        FilledButton.icon(onPressed: onStart, icon: const Icon(Icons.play_arrow), label: const Padding(padding: EdgeInsets.symmetric(vertical: 12, horizontal: 20), child: Text('开始任务', style: TextStyle(fontSize: 20)))),
-      ]))),
-    ));
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFFFF3E0),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              const Icon(Icons.alarm, size: 80, color: Colors.deepOrange),
+              const SizedBox(height: 20),
+              Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 40),
+              FilledButton.icon(
+                onPressed: onStart,
+                icon: const Icon(Icons.play_arrow),
+                label: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12, horizontal: 20),
+                  child: Text('开始任务', style: TextStyle(fontSize: 20)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
