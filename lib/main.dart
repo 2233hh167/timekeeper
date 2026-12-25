@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -32,6 +33,7 @@ class Task {
   int priority, startMin, endMin, lead;
   bool isCompleted;
   int? alarmId;
+  DateTime? startedAt;
   Task({
     required this.id,
     required this.title,
@@ -42,6 +44,7 @@ class Task {
     this.isCompleted = false,
     this.alarmId,
     this.lead = 10,
+    this.startedAt,
   });
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -53,6 +56,7 @@ class Task {
         'isCompleted': isCompleted,
         'alarmId': alarmId,
         'lead': lead,
+    'startedAt': startedAt?.toIso8601String(),
       };
   factory Task.fromJson(Map<String, dynamic> m) => Task(
         id: (m['id'] ?? '').toString(),
@@ -64,6 +68,9 @@ class Task {
         isCompleted: m['isCompleted'] == true,
         alarmId: (m['alarmId'] is num) ? (m['alarmId'] as num).toInt() : null,
         lead: (m['lead'] is num) ? (m['lead'] as num).toInt() : 10,
+    startedAt: m['startedAt'] != null
+    ? DateTime.tryParse(m['startedAt'].toString())
+    : null,
       );
 }
 
@@ -294,6 +301,7 @@ class _MainScreenState extends State<MainScreen> {
     if (!mounted) return;
     _navKey.currentState?.popUntil((r) => r.isFirst);
     if (task != null && !task.id.startsWith('test_')) {
+   task.startedAt = DateTime.now();   
       _navKey.currentState?.push(
         MaterialPageRoute(
           builder: (_) => TimingPage(
@@ -555,15 +563,23 @@ class _TaskPageState extends State<TaskPage> {
                 if (t.isCompleted) const Icon(Icons.check_circle, color: Colors.green) else const Icon(Icons.radio_button_unchecked),
                 IconButton(icon: const Icon(Icons.edit, size: 20), onPressed: () => _showDialog(editTask: t)),
               ]),
-              onTap: () { if (!t.isCompleted) Navigator.push(ctx, MaterialPageRoute(builder: (c) => TimingPage(task: t, onComplete: () => widget.onCompleteTask(t)))); },
-            ));
-          },
-        )),
-      ]),
-      floatingActionButton: FloatingActionButton(onPressed: () => _showDialog(), child: const Icon(Icons.add)),
-    );
+onTap: () {
+  if (!t.isCompleted) {
+    t.startedAt ??= DateTime.now();
+    Navigator.push(ctx, MaterialPageRoute(builder: (c) => TimingPage(task: t, onComplete: () => widget.onCompleteTask(t))));
   }
-}class AccountPage extends StatefulWidget {
+},
+              
+));
+        },
+      )),
+    ]),
+    floatingActionButton: FloatingActionButton(onPressed: () => _showDialog(), child: const Icon(Icons.add)),
+  );
+  }
+}
+
+class AccountPage extends StatefulWidget {
   final List<Bill> bills;
   final Function(Bill) onAddBill;
   final Function(int) onDeleteBill;
@@ -739,64 +755,110 @@ class TimingPage extends StatefulWidget {
   const TimingPage({super.key, required this.task, required this.onComplete});
   @override State<TimingPage> createState() => _TimingPageState();
 }
-
 class _TimingPageState extends State<TimingPage> {
   double _p = 0.0;
   Timer? _timer;
   bool _done = false;
+  bool _warned2Min = false;
+  bool _warned59 = false;
+  bool _warned10 = false;
 
-  @override void initState() {
+  @override
+  void initState() {
     super.initState();
     _update();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _update());
   }
 
+  Future<void> _ttsSpeak(String text) async {
+    try {
+      final tts = FlutterTts();
+      await tts.setLanguage('zh-CN');
+      await tts.setSpeechRate(0.6);
+      await tts.speak(text);
+    } catch (_) {}
+  }
+
   void _update() {
-    final now = DateTime.now();
-    final nowSec = now.hour * 3600 + now.minute * 60 + now.second;
-    final startSec = widget.task.startMin * 60;
-    final endSec = widget.task.endMin * 60;
-    final total = (endSec - startSec).clamp(1, 86400);
-    final elapsed = (nowSec - startSec).clamp(0, total);
-    final p = (widget.task.date == todayStr()) ? elapsed / total : 0.0;
+    final started = widget.task.startedAt;
+    if (started == null) {
+      if (mounted) setState(() => _p = 0.0);
+      return;
+    }
+    final elapsedSec = DateTime.now().difference(started).inSeconds;
+    final totalSec = ((widget.task.endMin - widget.task.startMin) * 60).clamp(1, 86400);
+    final remainSec = (totalSec - elapsedSec).clamp(0, totalSec);
+    final p = (elapsedSec / totalSec).clamp(0.0, 1.0);
+
+    if (remainSec <= 120 && remainSec > 60 && !_warned2Min) {
+      _warned2Min = true;
+      _ttsSpeak('仲有兩分鐘就結束喇喎');
+    }
+    if (remainSec <= 59 && remainSec > 10 && !_warned59) {
+      _warned59 = true;
+      _ttsSpeak('仲有五十九秒就要結束喇喎');
+    }
+    if (remainSec <= 10 && remainSec > 0 && !_warned10) {
+      _warned10 = true;
+      _ttsSpeak('最後十秒啦');
+      SystemSound.play(SystemSoundType.click);
+    }
+
     if (mounted) setState(() => _p = p);
     if (p >= 1.0 && !_done) {
       _done = true;
       _timer?.cancel();
       widget.onComplete();
+      SystemSound.play(SystemSoundType.alert);
+      _ttsSpeak('任務完成啦，好叻喎！');
       _show();
     }
   }
 
   void _show() => showDialog(
-    context: context,
-    barrierDismissible: false,
-    builder: (c) => AlertDialog(
-      title: const Text('🎉 恭喜完成'),
-      content: Text('已完成：${widget.task.title}'),
-      actions: [
-        FilledButton(
-          onPressed: () { Navigator.pop(c); Navigator.pop(context); },
-          child: const Text('好的'),
+        context: context,
+        barrierDismissible: false,
+        builder: (c) => AlertDialog(
+          title: const Text('🎉 恭喜完成'),
+          content: Text('已完成：${widget.task.title}'),
+          actions: [
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(c);
+                Navigator.pop(context);
+              },
+              child: const Text('好的'),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 
-  @override void dispose() { _timer?.cancel(); super.dispose(); }
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
-  @override Widget build(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.task.title)),
       body: Padding(
         padding: const EdgeInsets.all(30),
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const Text('任务进度', style: TextStyle(fontSize: 24)),
-          const SizedBox(height: 30),
-          LinearProgressIndicator(value: _p, minHeight: 20, borderRadius: BorderRadius.circular(10)),
-          const SizedBox(height: 20),
-          Text('${(_p * 100).toInt()}%', style: const TextStyle(fontSize: 30)),
-        ]),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Text('任务进度', style: TextStyle(fontSize: 24)),
+            const SizedBox(height: 30),
+            LinearProgressIndicator(
+              value: _p,
+              minHeight: 20,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            const SizedBox(height: 20),
+            Text('${(_p * 100).toInt()}%', style: const TextStyle(fontSize: 30)),
+          ],
+        ),
       ),
     );
   }
