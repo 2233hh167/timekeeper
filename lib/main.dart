@@ -21,7 +21,11 @@ String todayStr() {
 
 String fmtTime(int mins) =>
     '${(mins ~/ 60).toString().padLeft(2, '0')}:${(mins % 60).toString().padLeft(2, '0')}';
-
+String fmtDone(DateTime? dt) {
+  if (dt == null) return '';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)} 完成';
+}
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
   @override
@@ -34,6 +38,7 @@ class Task {
   bool isCompleted;
   int? alarmId;
   DateTime? startedAt;
+  DateTime? completedAt;
   Task({
     required this.id,
     required this.title,
@@ -45,6 +50,7 @@ class Task {
     this.alarmId,
     this.lead = 10,
     this.startedAt,
+    this.completedAt,
   });
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -57,7 +63,8 @@ class Task {
         'alarmId': alarmId,
         'lead': lead,
     'startedAt': startedAt?.toIso8601String(),
-      };
+  'completedAt': completedAt?.toIso8601String(),
+};
   factory Task.fromJson(Map<String, dynamic> m) => Task(
         id: (m['id'] ?? '').toString(),
         title: (m['title'] ?? '').toString(),
@@ -71,7 +78,10 @@ class Task {
     startedAt: m['startedAt'] != null
     ? DateTime.tryParse(m['startedAt'].toString())
     : null,
-      );
+ completedAt: m['completedAt'] != null
+ ? DateTime.tryParse(m['completedAt'].toString())
+    : null, 
+ );
 }
 
 class Bill {
@@ -181,7 +191,10 @@ class _MainScreenState extends State<MainScreen> {
       final id = _nextAlarmId++;
       task.alarmId = id;
       task.lead = lead;
-      final text = '姐姐${_minsText(lead)}要开始${task.title}了哦，今天不要偷懒哦';
+     final isMorning = DateTime.now().hour >= 5 && DateTime.now().hour < 10;
+final extra = isMorning ? '今日係元氣滿滿嘅一日喎！' : '今天不要偷懒哦！';
+final pri = task.priority == 1 ? '【最重要】' : (task.priority == 2 ? '' : '【可放后面】');
+final text = '$pri姐姐${_minsText(lead)}要开始${task.title}了哦，$extra';
       _alarmTasks[id] = task;
       _alarmTexts[id] = text;
       await Alarm.set(
@@ -191,6 +204,7 @@ class _MainScreenState extends State<MainScreen> {
           assetAudioPath: 'assets/alarm.wav',
           loopAudio: true,
           vibrate: true,
+          androidFullScreenIntent: true,
           notificationSettings: NotificationSettings(
             title: text,
             body: '点我开始任务，不点会一直响哦',
@@ -233,6 +247,7 @@ class _MainScreenState extends State<MainScreen> {
           assetAudioPath: 'assets/alarm.wav',
           loopAudio: true,
           vibrate: true,
+          androidFullScreenIntent: true,
           notificationSettings: NotificationSettings(
             title: text,
             body: '点我开始任务，不点会一直响哦',
@@ -306,10 +321,13 @@ class _MainScreenState extends State<MainScreen> {
         MaterialPageRoute(
           builder: (_) => TimingPage(
             task: task,
-            onComplete: () async {
-              setState(() => task.isCompleted = true);
-              await _saveData();
-            },
+        onComplete: () async {
+  setState(() {
+    task.isCompleted = true;
+    task.completedAt = DateTime.now();
+  });
+  await _saveData();
+},    
           ),
         ),
       );
@@ -357,13 +375,17 @@ class _MainScreenState extends State<MainScreen> {
     setState(() => tasks.removeWhere((t) => t.id == task.id));
     await _saveData();
   }
-
-  void _completeTask(Task task) {
-    setState(() => task.isCompleted = true);
-    _saveData();
-  }
-
-bool _checkConflict(String date, int s, int e, {String? excludeId}) {
+  
+void _completeTask(Task task) {
+  setState(() {
+    task.isCompleted = true;
+    task.completedAt = DateTime.now();
+  });
+  _saveData();
+}
+  
+Task? _findConflictTask(String date, int s, int e, {String? excludeId}) {
+  Task? found;
   for (var t in tasks) {
     if (t.id == excludeId) continue;
     if (t.isCompleted) continue;
@@ -371,11 +393,17 @@ bool _checkConflict(String date, int s, int e, {String? excludeId}) {
     if (t.date != date) continue;
     final te = t.endMin > t.startMin ? t.endMin : t.endMin + 1440;
     final ee = e > s ? e : e + 1440;
-    if (s < te && t.startMin < ee) return true;
+    if (s < te && t.startMin < ee) {
+      if (found == null || t.priority < found.priority) {
+        found = t;
+      }
+    }
   }
-  return false;
-} 
+  return found;
+}
 
+Task? _checkConflict(String date, int s, int e, {String? excludeId}) =>
+    _findConflictTask(date, s, e, excludeId: excludeId);
   @override
   void dispose() {
     _ttsTimer?.cancel();
@@ -430,13 +458,14 @@ bool _checkConflict(String date, int s, int e, {String? excludeId}) {
       ),
     );
   }
-}class TaskPage extends StatefulWidget {
+}
+class TaskPage extends StatefulWidget {
   final List<Task> tasks;
   final Function(Task, int) onAddTask;
   final Function(Task, Task, int) onUpdateTask;
   final Function(Task) onDeleteTask;
   final Function(Task) onCompleteTask;
-  final bool Function(String, int, int, {String? excludeId}) checkConflict;
+final Task? Function(String, int, int, {String? excludeId}) checkConflict;
   final VoidCallback onTestAlarm;
   const TaskPage({super.key, required this.tasks, required this.onAddTask, required this.onUpdateTask,
     required this.onDeleteTask, required this.onCompleteTask, required this.checkConflict, required this.onTestAlarm});
@@ -513,66 +542,133 @@ class _TaskPageState extends State<TaskPage> {
           final sm = s.hour * 60 + s.minute;
           final em = e.hour * 60 + e.minute;
           if (em <= sm) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('结束时间必须晚于开始!'))); return; }
-          final ds = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-          if (editTask == null) {
-            final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead);
-            if (widget.checkConflict(ds, sm, em)) {
-              showDialog(context: ctx, builder: (c) => AlertDialog(title: const Text('⚠️ 时间冲突'), content: const Text('时间重叠，强行添加？'), actions: [
-                TextButton(onPressed: () => Navigator.pop(c), child: const Text('改时间')),
-                FilledButton(onPressed: () { Navigator.pop(c); widget.onAddTask(task, lead); Navigator.pop(ctx); }, child: const Text('仍添加')),
-              ]));
-            } else { widget.onAddTask(task, lead); Navigator.pop(ctx); }
-          } else {
-            final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead);
-            if (widget.checkConflict(ds, sm, em, excludeId: editTask.id)) {
-              showDialog(context: ctx, builder: (c) => AlertDialog(title: const Text('⚠️ 时间冲突'), content: const Text('时间重叠，强行修改？'), actions: [
-                TextButton(onPressed: () => Navigator.pop(c), child: const Text('改时间')),
-                FilledButton(onPressed: () { Navigator.pop(c); widget.onUpdateTask(editTask, newTask, lead); Navigator.pop(ctx); }, child: const Text('仍修改')),
-              ]));
-            } else { widget.onUpdateTask(editTask, newTask, lead); Navigator.pop(ctx); }
+        final ds = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+final conflict = widget.checkConflict(ds, sm, em, excludeId: editTask?.id);
+if (conflict != null) {
+  final newMoreImportant = p < conflict.priority;
+  final oldMoreImportant = p > conflict.priority;
+  final msg = newMoreImportant
+      ? '同「${conflict.title}」时间冲突（佢优先级较低）。\n保存后会优先提醒你完成「${ctrl.text.trim()}」，并取消对方旧闹钟。'
+      : oldMoreImportant
+          ? '同更重要嘅任务「${conflict.title}」时间冲突！\n建议改时间或先做重要任务。'
+          : '同同等级任务「${conflict.title}」时间冲突。';
+  showDialog(
+    context: ctx,
+    builder: (c) => AlertDialog(
+      title: const Text('⚠️ 时间冲突'),
+      content: Text(msg),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('改时间')),
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(c);
+            if (newMoreImportant && conflict.alarmId != null) {
+              try { Alarm.stop(conflict.alarmId!); } catch (_) {}
+              conflict.alarmId = null;
+            }
+            if (editTask == null) {
+              final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead);
+              widget.onAddTask(task, lead);
+            } else {
+              final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
+              widget.onUpdateTask(editTask, newTask, lead);
+            }
+            Navigator.pop(ctx);
+          },
+          child: Text(newMoreImportant ? '仍添加并优先' : '仍添加'),
+        ),
+      ],
+    ),
+  );
+} else {
+  if (editTask == null) {
+    final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead);
+    widget.onAddTask(task, lead);
+  } else {
+    final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
+    widget.onUpdateTask(editTask, newTask, lead);
+  }
+  Navigator.pop(ctx);
+}
           }
         }, child: const Text('保存')),
       ],
     )));
   }
-
+Widget _buildGroup(String title, int priority, String today, BuildContext ctx) {
+  final list = widget.tasks.where((t) => t.priority == priority).toList();
+  if (list.isEmpty) return const SizedBox.shrink();
+  final color = priority == 1 ? Colors.red : (priority == 2 ? Colors.blue : Colors.grey);
+  return Card(
+    margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    child: ExpansionTile(
+      initiallyExpanded: priority == 1,
+      leading: Container(width: 6, height: 36, color: color),
+      title: Text('$title (${list.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+      children: list.map((t) {
+        final doneInfo = (t.isCompleted && t.completedAt != null) ? ' · ${fmtDone(t.completedAt)}' : '';
+        return ListTile(
+          title: Text(t.title, style: TextStyle(decoration: t.isCompleted ? TextDecoration.lineThrough : null)),
+          subtitle: Text('${t.date == today ? '今天' : t.date} ${fmtTime(t.startMin)}-${fmtTime(t.endMin)}$doneInfo'),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (t.isCompleted) const Icon(Icons.check_circle, color: Colors.green) else const Icon(Icons.radio_button_unchecked),
+            IconButton(icon: const Icon(Icons.edit, size: 20), onPressed: () => _showDialog(editTask: t)),
+          ]),
+          onTap: () {
+            if (!t.isCompleted) {
+              t.startedAt ??= DateTime.now();
+              Navigator.push(ctx, MaterialPageRoute(builder: (c) => TimingPage(task: t, onComplete: () => widget.onCompleteTask(t))));
+            }
+          },
+        );
+      }).toList(),
+    ),
+  );
+}
   @override Widget build(BuildContext context) {
     final today = todayStr();
     final todayTasks = widget.tasks.where((t) => t.date == today).toList();
     final done = todayTasks.where((t) => t.isCompleted).length;
     final rate = todayTasks.isEmpty ? 0.0 : done / todayTasks.length;
+    final completedDays = widget.tasks.where((t) => t.isCompleted && !t.id.startsWith('test_')).map((t) => t.date).toSet();
+int streak = 0;
+var d = DateTime.now();
+if (!completedDays.contains(today)) {
+  d = d.subtract(const Duration(days: 1));
+}
+while (completedDays.contains('${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}')) {
+  streak++;
+  d = d.subtract(const Duration(days: 1));
+}
+final todayChecked = done > 0;
     return Scaffold(
       appBar: AppBar(title: const Text('时间管家'), backgroundColor: Colors.blue, foregroundColor: Colors.white, actions: [
         IconButton(tooltip: '测试少年音闹钟(3秒后)', icon: const Icon(Icons.alarm_add), onPressed: widget.onTestAlarm),
       ]),
       body: Column(children: [
         Padding(padding: const EdgeInsets.all(12), child: Column(children: [
-          Text('今日进度 $done / ${todayTasks.length}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+       Row(
+  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  children: [
+    Text('今日进度 $done / ${todayTasks.length}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+    Text(
+      todayChecked ? '🔥 自動打卡 $streak 日 ✅' : '🔥 連續打卡 $streak 日',
+      style: const TextStyle(fontSize: 15, color: Colors.deepOrange, fontWeight: FontWeight.bold),
+    ),
+  ],
+),  
           const SizedBox(height: 6),
           LinearProgressIndicator(value: rate, minHeight: 10, borderRadius: BorderRadius.circular(6)),
         ])),
-        Expanded(child: widget.tasks.isEmpty ? const Center(child: Text('暂无任务，点右下角添加')) : ListView.builder(
-          itemCount: widget.tasks.length,
-          itemBuilder: (ctx, i) {
-            final t = widget.tasks[i];
-            return Card(child: ListTile(
-              leading: Container(width: 6, height: 44, color: t.priority == 1 ? Colors.red : (t.priority == 2 ? Colors.blue : Colors.grey)),
-              title: Text(t.title, style: TextStyle(decoration: t.isCompleted ? TextDecoration.lineThrough : null)),
-              subtitle: Text('${t.date == today ? '今天' : t.date} ${fmtTime(t.startMin)}-${fmtTime(t.endMin)}'),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (t.isCompleted) const Icon(Icons.check_circle, color: Colors.green) else const Icon(Icons.radio_button_unchecked),
-                IconButton(icon: const Icon(Icons.edit, size: 20), onPressed: () => _showDialog(editTask: t)),
-              ]),
-onTap: () {
-  if (!t.isCompleted) {
-    t.startedAt ??= DateTime.now();
-    Navigator.push(ctx, MaterialPageRoute(builder: (c) => TimingPage(task: t, onComplete: () => widget.onCompleteTask(t))));
-  }
-},
-              
-));
-        },
-      )),
+    Expanded(
+  child: widget.tasks.isEmpty
+      ? const Center(child: Text('暂无任务，点右下角添加'))
+      : ListView(children: [
+          _buildGroup('🔴 最重要', 1, today, context),
+          _buildGroup('🔵 普通', 2, today, context),
+          _buildGroup('⚪ 可放后面', 3, today, context),
+        ]),
+),
     ]),
     floatingActionButton: FloatingActionButton(onPressed: () => _showDialog(), child: const Icon(Icons.add)),
   );
@@ -664,7 +760,8 @@ class _AccountPageState extends State<AccountPage> {
       ]),
     );
   }
-}class ReviewPage extends StatefulWidget {
+}
+class ReviewPage extends StatefulWidget {
   final List<Task> tasks;
   final List<Bill> bills;
   const ReviewPage({super.key, required this.tasks, required this.bills});
@@ -702,7 +799,20 @@ class _ReviewPageState extends State<ReviewPage> {
     final filteredBills = widget.bills.where((b) => _inRange(b.date, today, prefix)).toList();
     double totalExpense = 0;
     for (var b in filteredBills) { totalExpense += b.amount; }
-
+int streak = 0;
+final days = allDone
+    .where((t) => !t.id.startsWith('test_'))
+    .map((t) => t.date)
+    .toSet();
+var d = DateTime.now();
+if (!days.contains(today)) {
+  d = d.subtract(const Duration(days: 1));
+}
+while (days.contains(
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}')) {
+  streak++;
+  d = d.subtract(const Duration(days: 1));
+}
     return Scaffold(
       appBar: AppBar(title: const Text('复盘'), backgroundColor: Colors.orange, foregroundColor: Colors.white),
       body: Column(children: [
@@ -719,13 +829,18 @@ class _ReviewPageState extends State<ReviewPage> {
             const SizedBox(height: 6),
             LinearProgressIndicator(value: rate, minHeight: 10, borderRadius: BorderRadius.circular(6)),
           ])),
+          const SizedBox(height: 8),
+Text(
+  days.contains(today) ? '🔥 今日已自動打卡 · 連續 $streak 日' : '🔥 連續打卡 $streak 日（完成任務自動識別）',
+  style: const TextStyle(fontSize: 16, color: Colors.deepOrange),
+),
           const SizedBox(height: 16),
           if (done.isNotEmpty) ...[
             const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Text('已完成任务', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
             ...done.map((t) => ListTile(
               leading: const Icon(Icons.check_circle, color: Colors.green),
               title: Text(t.title),
-              subtitle: Text('${t.date} ${fmtTime(t.startMin)}-${fmtTime(t.endMin)}'),
+             subtitle: Text('${t.date} ${fmtTime(t.startMin)}-${fmtTime(t.endMin)}${t.completedAt != null ? '\n${fmtDone(t.completedAt)}' : ''}'),
             )),
           ],
           const Divider(height: 32),
@@ -762,22 +877,38 @@ class _TimingPageState extends State<TimingPage> {
   bool _warned2Min = false;
   bool _warned59 = false;
   bool _warned10 = false;
+final FlutterTts _tts = FlutterTts();
+bool _ttsReady = false;
+@override
+void initState() {
+  super.initState();
+  _initTts();
+  _update();
+  _timer = Timer.periodic(const Duration(seconds: 1), (_) => _update());
+}
 
-  @override
-  void initState() {
-    super.initState();
-    _update();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _update());
+Future<void> _initTts() async {
+  try {
+    await _tts.setLanguage('zh-CN');
+    await _tts.setVolume(1.0);
+    await _tts.setPitch(1.2);
+    await _tts.setSpeechRate(0.6);
+    await _tts.awaitSpeakCompletion(true);
+    _ttsReady = true;
+  } catch (e) {
+    debugPrint('Timing TTS init error: $e');
   }
+}
 
-  Future<void> _ttsSpeak(String text) async {
-    try {
-      final tts = FlutterTts();
-      await tts.setLanguage('zh-CN');
-      await tts.setSpeechRate(0.6);
-      await tts.speak(text);
-    } catch (_) {}
+Future<void> _ttsSpeak(String text) async {
+  try {
+    if (!_ttsReady) await _initTts();
+    await _tts.stop();
+    await _tts.speak(text);
+  } catch (e) {
+    debugPrint('Timing TTS speak error: $e');
   }
+}
 
   void _update() {
     final started = widget.task.startedAt;
@@ -809,7 +940,7 @@ class _TimingPageState extends State<TimingPage> {
       _done = true;
       _timer?.cancel();
       widget.onComplete();
-      SystemSound.play(SystemSoundType.alert);
+     SystemSound.play(SystemSoundType.click);
       _ttsSpeak('任務完成啦，好叻喎！');
       _show();
     }
@@ -833,11 +964,12 @@ class _TimingPageState extends State<TimingPage> {
         ),
       );
 
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
+@override
+void dispose() {
+  _timer?.cancel();
+  _tts.stop();
+  super.dispose();
+}
 
   @override
   Widget build(BuildContext context) {
