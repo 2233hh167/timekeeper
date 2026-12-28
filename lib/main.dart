@@ -588,13 +588,14 @@ if (conflict != null) {
     final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
     widget.onUpdateTask(editTask, newTask, lead);
   }
-  Navigator.pop(ctx);
-}
-          }
-        }, child: const Text('保存')),
-      ],
+Navigator.pop(ctx);
+    }
+  },
+  child: const Text('保存'),
+),
     )));
   }
+        
 Widget _buildGroup(String title, int priority, String today, BuildContext ctx) {
   final list = widget.tasks.where((t) => t.priority == priority).toList();
   if (list.isEmpty) return const SizedBox.shrink();
