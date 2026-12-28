@@ -531,11 +531,10 @@ class _TaskPageState extends State<TaskPage> {
           DropdownMenuItem(value: 5, child: Text('提前 5 分钟')),
           DropdownMenuItem(value: 10, child: Text('提前 10 分钟')),
           DropdownMenuItem(value: 15, child: Text('提前 15 分钟')),
-  ],
+],
       onChanged: (v) => setS(() => lead = v!),
     ),
-  ]),
-),
+  ])),
 actions: [
         if (editTask != null)
           TextButton(onPressed: () { Navigator.pop(ctx); widget.onDeleteTask(editTask); }, child: const Text('删除', style: TextStyle(color: Colors.red))),
