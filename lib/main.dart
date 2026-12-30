@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
 import 'package:alarm/alarm.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -26,6 +27,19 @@ String fmtDone(DateTime? dt) {
   String two(int n) => n.toString().padLeft(2, '0');
   return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)} 完成';
 }
+int parseCnNumber(String str) {
+  const digits = {'零':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+  final n = int.tryParse(str);
+  if (n != null) return n;
+  if (str == '十') return 10;
+  if (str.contains('十')) {
+    final p = str.split('十');
+    return (p[0].isEmpty ? 1 : (digits[p[0]] ?? 1)) * 10 + (p[1].isEmpty ? 0 : (digits[p[1]] ?? 0));
+  }
+  int r = 0;
+  for (var c in str.split('')) { r = r * 10 + (digits[c] ?? 0); }
+  return r;
+}
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
   @override
@@ -39,6 +53,7 @@ class Task {
   int? alarmId;
   DateTime? startedAt;
   DateTime? completedAt;
+  int cycleDays;
   Task({
     required this.id,
     required this.title,
@@ -49,6 +64,7 @@ class Task {
     this.isCompleted = false,
     this.alarmId,
     this.lead = 10,
+    this.cycleDays = 0,
     this.startedAt,
     this.completedAt,
   });
@@ -62,6 +78,7 @@ class Task {
         'isCompleted': isCompleted,
         'alarmId': alarmId,
         'lead': lead,
+    'cycleDays': cycleDays,
     'startedAt': startedAt?.toIso8601String(),
   'completedAt': completedAt?.toIso8601String(),
 };
@@ -75,6 +92,7 @@ class Task {
         isCompleted: m['isCompleted'] == true,
         alarmId: (m['alarmId'] is num) ? (m['alarmId'] as num).toInt() : null,
         lead: (m['lead'] is num) ? (m['lead'] as num).toInt() : 10,
+   cycleDays: (m['cycleDays'] is num) ? (m['cycleDays'] as num).toInt() : 0, 
     startedAt: m['startedAt'] != null
     ? DateTime.tryParse(m['startedAt'].toString())
     : null,
@@ -321,14 +339,8 @@ final text = '$pri姐姐${_minsText(lead)}要开始${task.title}了哦，$extra'
         MaterialPageRoute(
           builder: (_) => TimingPage(
             task: task,
-        onComplete: () async {
-  setState(() {
-    task.isCompleted = true;
-    task.completedAt = DateTime.now();
-  });
-  await _saveData();
-},    
-          ),
+    onComplete: () => _onTaskDone(task),
+   ), 
         ),
       );
     }
@@ -377,11 +389,57 @@ final text = '$pri姐姐${_minsText(lead)}要开始${task.title}了哦，$extra'
   }
   
 void _completeTask(Task task) {
+  _onTaskDone(task);
+}
+
+void _onTaskDone(Task task) {
+  if (task.isCompleted) return;
   setState(() {
     task.isCompleted = true;
     task.completedAt = DateTime.now();
   });
+  if (!task.id.startsWith('test_')) {
+    _spawnNextCycle(task);
+  }
   _saveData();
+}
+
+void _spawnNextCycle(Task task) {
+  if (task.cycleDays <= 0) return;
+  try {
+    var base = DateTime.parse(task.date);
+    var next = base.add(Duration(days: task.cycleDays));
+    final now = DateTime.now();
+    final todayDt = DateTime(now.year, now.month, now.day);
+    while (!next.isAfter(todayDt)) {
+      next = next.add(Duration(days: task.cycleDays));
+    }
+    final ds = '${next.year}-${next.month.toString().padLeft(2, '0')}-${next.day.toString().padLeft(2, '0')}';
+    final newTask = Task(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      title: task.title,
+      priority: task.priority,
+      date: ds,
+      startMin: task.startMin,
+      endMin: task.endMin,
+      lead: task.lead,
+      cycleDays: task.cycleDays,
+    );
+    setState(() {
+      tasks.add(newTask);
+      tasks.sort((a, b) {
+        final c = a.priority.compareTo(b.priority);
+        if (c != 0) return c;
+        final d = a.date.compareTo(b.date);
+        if (d != 0) return d;
+        return a.startMin.compareTo(b.startMin);
+      });
+    });
+    _saveData();
+    _scheduleAlarm(newTask, newTask.lead);
+  } catch (e) {
+    debugPrint('Spawn cycle error: $e');
+  }
 }
   
 Task? _findConflictTask(String date, int s, int e, {String? excludeId}) {
@@ -473,10 +531,62 @@ final Task? Function(String, int, int, {String? excludeId}) checkConflict;
 }
 
 class _TaskPageState extends State<TaskPage> {
+  Map<String, dynamic> _parseTaskVoice(String input) {
+  String work = input.trim();
+  int lead = 10;
+  final lm = RegExp(r'提前\s*([0-9零一二两三四五六七八九十]+)\s*[分钟分鐘]').firstMatch(work);
+  if (lm != null) {
+    lead = parseCnNumber(lm.group(1)!);
+    work = work.replaceAll(lm.group(0)!, '');
+  }
+  bool pm = work.contains('下午') || work.contains('晚上') || work.contains('今晚');
+  final reg = RegExp(r'(早上|上午|下午|中午|晚上|今晚|凌晨)?\s*(?:(\d{1,2})|([零一二两三四五六七八九十]{1,3}))\s*[点時时：:]\s*(半|\d{1,2}|[零一二两三四五六七八九十]{1,3})?\s*[分分鐘]?');
+  final ms = reg.allMatches(work).toList();
+  final List<TimeOfDay> ts = [];
+  for (final m in ms) {
+    int h = m.group(2) != null ? int.parse(m.group(2)!) : parseCnNumber(m.group(3) ?? '0');
+    int mi = 0;
+    final msStr = m.group(4);
+    if (msStr != null && msStr.isNotEmpty) {
+      mi = msStr == '半' ? 30 : parseCnNumber(msStr.replaceAll(RegExp(r'[分分鐘]'), ''));
+    }
+    if (pm && h < 12 && !(m.group(1) ?? '').contains('早')) h += 12;
+    ts.add(TimeOfDay(hour: h.clamp(0, 23).toInt(), minute: mi.clamp(0, 59).toInt()));
+    work = work.replaceAll(m.group(0)!, ' ');
+  }
+  TimeOfDay? start, end;
+  if (ts.length >= 2) {
+    start = ts[0];
+    end = ts[1];
+  } else if (ts.length == 1) {
+    start = ts[0];
+    final em = (start.hour * 60 + start.minute + 30) % 1440;
+    end = TimeOfDay(hour: em ~/ 60, minute: em % 60);
+  }
+  if (start != null && end != null) {
+    final sm = start.hour * 60 + start.minute;
+    final em = end.hour * 60 + end.minute;
+    if (em <= sm) {
+      final fixed = (sm + 30) % 1440;
+      end = TimeOfDay(hour: fixed ~/ 60, minute: fixed % 60);
+    }
+  }
+  work = work
+      .replaceAll(RegExp(r'(開始|开始|到|至|結束|结束|提醒我|提醒|我要|去做|任務|任务)'), ' ')
+      .replaceAll(RegExp(r'[，。,.!！?？]'), ' ')
+      .trim();
+  return {
+    'start': start,
+    'end': end,
+    'title': work.isEmpty ? '任务' : work,
+    'lead': lead,
+  };
+}
   void _showDialog({Task? editTask}) async {
     final ctrl = TextEditingController(text: editTask?.title ?? '');
     int p = editTask?.priority ?? 1;
     int lead = editTask?.lead ?? 10;
+    int cycle = editTask?.cycleDays ?? 1;
     DateTime date = editTask != null ? DateTime.parse(editTask.date) : DateTime.now();
     TimeOfDay s = editTask != null ? TimeOfDay(hour: editTask.startMin ~/ 60, minute: editTask.startMin % 60) : TimeOfDay.now();
     TimeOfDay e = editTask != null
@@ -507,7 +617,15 @@ class _TaskPageState extends State<TaskPage> {
   setS(() => listening = true);
   speech.listen(
     localeId: 'zh_CN',
-    onResult: (r) => setS(() => ctrl.text = r.recognizedWords),
+    onResult: (r) {
+  final p = _parseTaskVoice(r.recognizedWords);
+  setS(() {
+    ctrl.text = p['title'] as String;
+    if (p['start'] != null) s = p['start'] as TimeOfDay;
+    if (p['end'] != null) e = p['end'] as TimeOfDay;
+    lead = p['lead'] as int;
+  });
+},
     listenFor: const Duration(seconds: 8),
     pauseFor: const Duration(seconds: 3),
   );
@@ -534,6 +652,18 @@ class _TaskPageState extends State<TaskPage> {
 ],
       onChanged: (v) => setS(() => lead = v!),
     ),
+  DropdownButtonFormField<int>(
+  value: cycle,
+  decoration: const InputDecoration(labelText: '重复周期'),
+  items: const [
+    DropdownMenuItem(value: 0, child: Text('不重复（单次）')),
+    DropdownMenuItem(value: 1, child: Text('每日必做')),
+    DropdownMenuItem(value: 2, child: Text('每 2 日一次')),
+    DropdownMenuItem(value: 3, child: Text('每 3 日一次')),
+    DropdownMenuItem(value: 7, child: Text('每 7 日一次')),
+  ],
+  onChanged: (v) => setS(() => cycle = v!),
+),      
   ])),
 actions: [
         if (editTask != null)
@@ -569,10 +699,10 @@ if (conflict != null) {
               conflict.alarmId = null;
             }
             if (editTask == null) {
-              final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead);
+              final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em,lead: lead, cycleDays: cycle);
               widget.onAddTask(task, lead);
             } else {
-              final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
+              final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead,cycleDays: cycle, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
               widget.onUpdateTask(editTask, newTask, lead);
             }
             Navigator.pop(ctx);
@@ -584,10 +714,10 @@ if (conflict != null) {
   );
 } else {
   if (editTask == null) {
-    final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead);
+    final task = Task(id: DateTime.now().millisecondsSinceEpoch.toString(), title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, lead: lead, cycleDays: cycle);
     widget.onAddTask(task, lead);
   } else {
-    final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
+    final newTask = Task(id: editTask.id, title: ctrl.text.trim(), priority: p, date: ds, startMin: sm, endMin: em, isCompleted: editTask.isCompleted, lead: lead,cycleDays: cycle, startedAt: editTask.startedAt, completedAt: editTask.completedAt);
     widget.onUpdateTask(editTask, newTask, lead);
   }
 Navigator.pop(ctx);
@@ -820,7 +950,17 @@ while (days.contains(
   d = d.subtract(const Duration(days: 1));
 }
     return Scaffold(
-      appBar: AppBar(title: const Text('复盘'), backgroundColor: Colors.orange, foregroundColor: Colors.white),
+    appBar: AppBar(
+  title: const Text('复盘'),
+  backgroundColor: Colors.orange,
+  foregroundColor: Colors.white,
+  actions: [
+    IconButton(
+      icon: const Icon(Icons.park),
+      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LifeTreePage(tasks: widget.tasks))),
+    ),
+  ],
+),
       body: Column(children: [
         Padding(padding: const EdgeInsets.all(12), child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           ChoiceChip(label: const Text('今日'), selected: mode == '今日', onSelected: (_) => setState(() => mode = '今日')),
@@ -1033,4 +1173,86 @@ class AlarmRingPage extends StatelessWidget {
       ),
     );
   }
+}
+class LifeTreePage extends StatelessWidget {
+  final List<Task> tasks;
+  const LifeTreePage({super.key, required this.tasks});
+  @override
+  Widget build(BuildContext context) {
+    final done = tasks.where((t) => t.isCompleted && !t.id.startsWith('test_')).toList();
+    final Map<String, Set<String>> map = {};
+    for (var t in done) {
+      map.putIfAbsent(t.title, () => <String>{}).add(t.date);
+    }
+    final fruits = map.entries.map((e) {
+      final d = e.value.length;
+      final radius = 8.0 + 48.0 * (d / (d + 25.0));
+      return _Fruit(e.key, d, radius);
+    }).toList();
+    final totalDays = done.map((t) => t.date).toSet().length;
+    return Scaffold(
+      appBar: AppBar(title: const Text('生命树'), backgroundColor: Colors.green, foregroundColor: Colors.white),
+      body: Column(children: [
+        const SizedBox(height: 10),
+        Text('🌳 总打卡 $totalDays 日', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.green)),
+        Text('🍎 已结出 ${fruits.length} 粒果子（完成越久越大）', style: const TextStyle(fontSize: 15)),
+        Expanded(child: CustomPaint(painter: _TreePainter(fruits, totalDays), child: const SizedBox.expand())),
+        SizedBox(
+          height: 90,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(8),
+            children: fruits.map((f) => Chip(label: Text('${f.title}：${f.days}日'))).toList(),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Fruit {
+  final String title;
+  final int days;
+  final double radius;
+  _Fruit(this.title, this.days, this.radius);
+}
+
+class _TreePainter extends CustomPainter {
+  final List<_Fruit> fruits;
+  final int totalDays;
+  _TreePainter(this.fruits, this.totalDays);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final gy = size.height * 0.88;
+    final th = (90 + totalDays * 1.8).clamp(90, 240).toDouble();
+    final tp = Paint()..color = const Color(0xFF795548)..strokeWidth = 18..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(cx, gy), Offset(cx, gy - th), tp);
+    final bp = Paint()..color = const Color(0xFF795548)..strokeWidth = 8..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(cx, gy - th * 0.6), Offset(cx - 65, gy - th * 0.88), bp);
+    canvas.drawLine(Offset(cx, gy - th * 0.72), Offset(cx + 70, gy - th * 0.98), bp);
+    final lp = Paint()..color = const Color(0xFF4CAF50);
+    final cy = gy - th - 20;
+    final crownR = (75 + totalDays * 0.8).clamp(75, 130).toDouble();
+    canvas.drawCircle(Offset(cx, cy), crownR, lp);
+    canvas.drawCircle(Offset(cx - 65, cy + 30), crownR * 0.7, lp);
+    canvas.drawCircle(Offset(cx + 70, cy + 25), crownR * 0.72, lp);
+    for (var i = 0; i < fruits.length; i++) {
+      final f = fruits[i];
+      final a = i * 2.39996;
+      final dist = 20.0 + (i % 5) * 18.0;
+      final pos = Offset(cx + dist * math.cos(a), cy + dist * math.sin(a));
+      final color = f.days >= 100
+          ? const Color(0xFF9C27B0)
+          : f.days >= 30
+              ? const Color(0xFFFFC107)
+              : f.days >= 7
+                  ? const Color(0xFFFF5722)
+                  : const Color(0xFFE53935);
+      canvas.drawCircle(pos, f.radius, Paint()..color = color);
+      canvas.drawCircle(pos - Offset(f.radius * 0.3, f.radius * 0.3), f.radius * 0.25, Paint()..color = Colors.white70);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _TreePainter old) => old.totalDays != totalDays || old.fruits.length != fruits.length;
 }
