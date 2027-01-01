@@ -531,16 +531,20 @@ final Task? Function(String, int, int, {String? excludeId}) checkConflict;
 }
 
 class _TaskPageState extends State<TaskPage> {
-  Map<String, dynamic> _parseTaskVoice(String input) {
+ Map<String, dynamic> _parseTaskVoice(String input) {
   String work = input.trim();
   int lead = 10;
   final lm = RegExp(r'提前\s*([0-9零一二两三四五六七八九十]+)\s*[分钟分鐘]').firstMatch(work);
   if (lm != null) {
     lead = parseCnNumber(lm.group(1)!);
-    work = work.replaceAll(lm.group(0)!, '');
+    work = work.replaceAll(lm.group(0)!, ' ');
   }
   bool pm = work.contains('下午') || work.contains('晚上') || work.contains('今晚');
-  final reg = RegExp(r'(早上|上午|下午|中午|晚上|今晚|凌晨)?\s*(?:(\d{1,2})|([零一二两三四五六七八九十]{1,3}))\s*[点時时：:]\s*(半|\d{1,2}|[零一二两三四五六七八九十]{1,3})?\s*[分分鐘]?');
+  final reg = RegExp(
+    r'(早上|上午|下午|中午|晚上|今晚|凌晨)?[\s，。,.、]*'
+    r'(?:(\d{1,2})|([零一二两三四五六七八九十]{1,3}))\s*[点時时：:][\s，。,.、]*'
+    r'(零|半|\d{1,2}|[零一二两三四五六七八九十]{1,3})?[\s，。,.、]*[分分鐘]?',
+  );
   final ms = reg.allMatches(work).toList();
   final List<TimeOfDay> ts = [];
   for (final m in ms) {
@@ -548,7 +552,13 @@ class _TaskPageState extends State<TaskPage> {
     int mi = 0;
     final msStr = m.group(4);
     if (msStr != null && msStr.isNotEmpty) {
-      mi = msStr == '半' ? 30 : parseCnNumber(msStr.replaceAll(RegExp(r'[分分鐘]'), ''));
+      if (msStr == '半') {
+        mi = 30;
+      } else if (msStr == '零') {
+        mi = 0;
+      } else {
+        mi = parseCnNumber(msStr.replaceAll(RegExp(r'[分分鐘]'), ''));
+      }
     }
     if (pm && h < 12 && !(m.group(1) ?? '').contains('早')) h += 12;
     ts.add(TimeOfDay(hour: h.clamp(0, 23).toInt(), minute: mi.clamp(0, 59).toInt()));
@@ -572,8 +582,9 @@ class _TaskPageState extends State<TaskPage> {
     }
   }
   work = work
-      .replaceAll(RegExp(r'(開始|开始|到|至|結束|结束|提醒我|提醒|我要|去做|任務|任务)'), ' ')
-      .replaceAll(RegExp(r'[，。,.!！?？]'), ' ')
+      .replaceAll(RegExp(r'(在|開始|开始|到|至|結束|结束|提醒我|提醒|我要|去做|任務|任务)'), ' ')
+      .replaceAll(RegExp(r'[，。,.!！?？：:]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   return {
     'start': start,
@@ -1221,38 +1232,117 @@ class _TreePainter extends CustomPainter {
   final List<_Fruit> fruits;
   final int totalDays;
   _TreePainter(this.fruits, this.totalDays);
+
   @override
   void paint(Canvas canvas, Size size) {
     final cx = size.width / 2;
-    final gy = size.height * 0.88;
-    final th = (90 + totalDays * 1.8).clamp(90, 240).toDouble();
-    final tp = Paint()..color = const Color(0xFF795548)..strokeWidth = 18..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset(cx, gy), Offset(cx, gy - th), tp);
-    final bp = Paint()..color = const Color(0xFF795548)..strokeWidth = 8..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset(cx, gy - th * 0.6), Offset(cx - 65, gy - th * 0.88), bp);
-    canvas.drawLine(Offset(cx, gy - th * 0.72), Offset(cx + 70, gy - th * 0.98), bp);
-    final lp = Paint()..color = const Color(0xFF4CAF50);
-    final cy = gy - th - 20;
-    final crownR = (75 + totalDays * 0.8).clamp(75, 130).toDouble();
-    canvas.drawCircle(Offset(cx, cy), crownR, lp);
-    canvas.drawCircle(Offset(cx - 65, cy + 30), crownR * 0.7, lp);
-    canvas.drawCircle(Offset(cx + 70, cy + 25), crownR * 0.72, lp);
+    final gy = size.height * 0.86;
+
+    // 1. 草地小山丘
+    final hillPath = Path()
+      ..moveTo(0, gy + 30)
+      ..quadraticBezierTo(size.width * 0.25, gy - 10, cx, gy + 5)
+      ..quadraticBezierTo(size.width * 0.75, gy + 20, size.width, gy)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    final hillPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFFA5D6A7), Color(0xFF66BB6A)],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ).createShader(Rect.fromLTWH(0, gy - 20, size.width, size.height - gy + 20));
+    canvas.drawPath(hillPath, hillPaint);
+
+    // 2. 樹影
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, gy + 8), width: 120, height: 24),
+      Paint()..color = Colors.black.withOpacity(0.12),
+    );
+
+    // 3. 樹幹（上窄下闊）
+    final trunkH = (120 + totalDays * 2.0).clamp(120.0, 240.0).toDouble();
+    final trunkW = (24 + totalDays * 0.12).clamp(24.0, 42.0).toDouble();
+    final trunkPath = Path()
+      ..moveTo(cx - trunkW * 0.5, gy + 8)
+      ..quadraticBezierTo(cx - trunkW * 0.35, gy - trunkH * 0.5, cx - trunkW * 0.25, gy - trunkH)
+      ..lineTo(cx + trunkW * 0.25, gy - trunkH)
+      ..quadraticBezierTo(cx + trunkW * 0.35, gy - trunkH * 0.5, cx + trunkW * 0.5, gy + 8)
+      ..close();
+    final trunkPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFF8D6E63), Color(0xFF5D4037)],
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+      ).createShader(Rect.fromLTWH(cx - trunkW, gy - trunkH, trunkW * 2, trunkH + 8));
+    canvas.drawPath(trunkPath, trunkPaint);
+
+    // 4. 樹枝
+    final branchPaint = Paint()
+      ..color = const Color(0xFF5D4037)
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final branchY = gy - trunkH * 0.72;
+    canvas.drawLine(Offset(cx, branchY), Offset(cx - 55, branchY - 35), branchPaint..strokeWidth = 9);
+    canvas.drawLine(Offset(cx, branchY - 15), Offset(cx + 60, branchY - 45), branchPaint..strokeWidth = 8);
+
+    // 5. 多層次樹冠
+    final cy = gy - trunkH - 30;
+    final scale = (75 + totalDays * 0.6).clamp(75.0, 125.0).toDouble();
+
+    final darkLeaf = Paint()..color = const Color(0xFF2E7D32);
+    final midLeaf = Paint()..color = const Color(0xFF388E3C);
+    final lightLeaf = Paint()..color = const Color(0xFF4CAF50);
+    final highlightLeaf = Paint()..color = const Color(0xFF81C784);
+
+    // 底層深綠
+    canvas.drawCircle(Offset(cx - scale * 0.55, cy + 20), scale * 0.62, darkLeaf);
+    canvas.drawCircle(Offset(cx + scale * 0.55, cy + 18), scale * 0.62, darkLeaf);
+    canvas.drawCircle(Offset(cx, cy + 30), scale * 0.7, darkLeaf);
+
+    // 中層主綠
+    canvas.drawCircle(Offset(cx, cy - scale * 0.15), scale * 0.85, midLeaf);
+    canvas.drawCircle(Offset(cx - scale * 0.6, cy - 5), scale * 0.58, midLeaf);
+    canvas.drawCircle(Offset(cx + scale * 0.62, cy - 8), scale * 0.6, midLeaf);
+
+    // 上層淺綠受光
+    canvas.drawCircle(Offset(cx - scale * 0.25, cy - scale * 0.35), scale * 0.45, lightLeaf);
+    canvas.drawCircle(Offset(cx + scale * 0.3, cy - scale * 0.28), scale * 0.4, lightLeaf);
+    canvas.drawCircle(Offset(cx - scale * 0.45, cy - scale * 0.1), scale * 0.32, highlightLeaf);
+    canvas.drawCircle(Offset(cx + scale * 0.42, cy - scale * 0.18), scale * 0.28, highlightLeaf);
+
+    // 6. 果子
     for (var i = 0; i < fruits.length; i++) {
       final f = fruits[i];
-      final a = i * 2.39996;
-      final dist = 20.0 + (i % 5) * 18.0;
-      final pos = Offset(cx + dist * math.cos(a), cy + dist * math.sin(a));
+      final angle = i * 2.39996 + 0.5;
+      final dist = scale * (0.25 + (i % 5) * 0.12);
+      final pos = Offset(cx + dist * math.cos(angle), cy + dist * math.sin(angle) * 0.85);
+
       final color = f.days >= 100
           ? const Color(0xFF9C27B0)
           : f.days >= 30
               ? const Color(0xFFFFC107)
               : f.days >= 7
-                  ? const Color(0xFFFF5722)
+                  ? const Color(0xFFFF7043)
                   : const Color(0xFFE53935);
+
+      // 果蒂
+      canvas.drawLine(
+        pos - Offset(0, f.radius * 0.8),
+        pos - Offset(f.radius * 0.2, f.radius * 1.25),
+        Paint()..color = const Color(0xFF5D4037)..strokeWidth = 2.5..strokeCap = StrokeCap.round,
+      );
+      // 果子本體
       canvas.drawCircle(pos, f.radius, Paint()..color = color);
-      canvas.drawCircle(pos - Offset(f.radius * 0.3, f.radius * 0.3), f.radius * 0.25, Paint()..color = Colors.white70);
+      // 果子陰影
+      canvas.drawCircle(pos + Offset(f.radius * 0.15, f.radius * 0.18), f.radius * 0.75, Paint()..color = Colors.black.withOpacity(0.12));
+      // 高光
+      canvas.drawCircle(pos - Offset(f.radius * 0.32, f.radius * 0.32), f.radius * 0.28, Paint()..color = Colors.white.withOpacity(0.75));
     }
   }
+
   @override
-  bool shouldRepaint(covariant _TreePainter old) => old.totalDays != totalDays || old.fruits.length != fruits.length;
+  bool shouldRepaint(covariant _TreePainter old) =>
+      old.totalDays != totalDays || old.fruits.length != fruits.length;
 }
